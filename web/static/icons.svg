@@ -1,0 +1,113 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+  <symbol id="paperclip" viewBox="0 0 24 24">
+    <path d="M8 12l6.5-6.5a3 3 0 014.2 4.2l-9 9a5 5 0 01-7-7l9-9 M8 12a1 1 0 001.4 1.4l6.4-6.4"/>
+  </symbol>
+  <symbol id="building" viewBox="0 0 24 24">
+    <path d="M3 21h18 M5 21V7h6 M11 21V3h8v18 M8 11h.01 M8 15h.01 M15 7h.01 M15 11h.01 M15 15h.01 M15 21v-3"/>
+  </symbol>
+  <symbol id="file" viewBox="0 0 24 24">
+    <path d="M6 3h8l4 4v14H6z M14 3v5h4 M9 12h6 M9 16h6"/>
+  </symbol>
+  <symbol id="layers" viewBox="0 0 24 24">
+    <path d="m12 3 9 5-9 5-9-5z M3 12l9 5 9-5 M3 16l9 5 9-5"/>
+  </symbol>
+  <symbol id="target" viewBox="0 0 24 24">
+    <path d="M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0z M18 12a6 6 0 1 1-12 0 6 6 0 0 1 12 0z M14 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0z"/>
+  </symbol>
+  <symbol id="calendar" viewBox="0 0 24 24">
+    <path d="M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z M7 3v4 M17 3v4 M3 10h18 M7 14h2 M12 14h2 M7 17h2"/>
+  </symbol>
+  <symbol id="trend-up" viewBox="0 0 24 24">
+    <path d="m3 17 6-6 4 4 7-8 M14 7h6v6"/>
+  </symbol>
+  <symbol id="trend-down" viewBox="0 0 24 24">
+    <path d="m3 7 6 6 4-4 7 8 M14 17h6v-6"/>
+  </symbol>
+  <symbol id="minus" viewBox="0 0 24 24">
+    <path d="M5 12h14"/>
+  </symbol>
+  <symbol id="gauge" viewBox="0 0 24 24">
+    <path d="M4.5 19a9 9 0 1 1 15 0z M12 15l4-4 M12 7v1 M6.5 11l1 .5 M17.5 11l-1 .5"/>
+  </symbol>
+  <symbol id="timer" viewBox="0 0 24 24">
+    <path d="M9 2h6 M12 2v3 M18 7l2-2 M20 13a8 8 0 1 1-16 0 8 8 0 0 1 16 0z M12 9v4l3 2"/>
+  </symbol>
+  <symbol id="clipboard-check" viewBox="0 0 24 24">
+    <path d="M9 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-3 M9 3h6v4H9z M8 14l3 3 5-5"/>
+  </symbol>
+  <symbol id="user" viewBox="0 0 24 24">
+    <path d="M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0z M4 21v-2a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4v2"/>
+  </symbol>
+  <symbol id="bank" viewBox="0 0 24 24">
+    <path d="m3 8 9-5 9 5v2H3z M6 10v7 M12 10v7 M18 10v7 M4 17h16 M3 21h18"/>
+  </symbol>
+  <symbol id="rocket" viewBox="0 0 24 24">
+    <path d="M9 15c0-6 6-12 12-12 0 6-6 12-12 12z M12 8H7l-4 4 6 1 M16 12v5l-4 4-1-6 M7 17l-4 4 M16 8h.01"/>
+  </symbol>
+  <symbol id="skip" viewBox="0 0 24 24">
+    <path d="m5 5 10 7-10 7z M19 5v14"/>
+  </symbol>
+  <symbol id="code" viewBox="0 0 24 24">
+    <path d="m8 6-6 6 6 6 M16 6l6 6-6 6 M14 4l-4 16"/>
+  </symbol>
+  <symbol id="check" viewBox="0 0 24 24">
+    <path d="m5 12 4 4L19 6"/>
+  </symbol>
+  <symbol id="close" viewBox="0 0 24 24">
+    <path d="m6 6 12 12 M18 6 6 18"/>
+  </symbol>
+  <symbol id="info" viewBox="0 0 24 24">
+    <path d="M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0z M12 11v6 M12 7h.01"/>
+  </symbol>
+  <symbol id="warning" viewBox="0 0 24 24">
+    <path d="M10.4 4.8a1.8 1.8 0 0 1 3.2 0l8 14A1.5 1.5 0 0 1 20.3 21H3.7a1.5 1.5 0 0 1-1.3-2.2z M12 9v4 M12 17h.01"/>
+  </symbol>
+  <symbol id="pencil" viewBox="0 0 24 24">
+    <path d="m4 15-1 6 6-1L21 8l-5-5z M13 6l5 5"/>
+  </symbol>
+  <symbol id="globe" viewBox="0 0 24 24">
+    <path d="M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0z M2 12h20 M12 2c-5 5-5 15 0 20 5-5 5-15 0-20z"/>
+  </symbol>
+  <symbol id="bulb" viewBox="0 0 24 24">
+    <path d="M9 18v-2c0-1.5-4-2.5-4-7a7 7 0 1 1 14 0c0 4.5-4 5.5-4 7v2z M10 22h4"/>
+  </symbol>
+  <symbol id="clock" viewBox="0 0 24 24">
+    <path d="M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0z M12 6v6l4 2"/>
+  </symbol>
+  <symbol id="wrench" viewBox="0 0 24 24">
+    <path d="M14 6a5 5 0 0 1 6-3l-3 3 1 2 2 1 3-3a5 5 0 0 1-7 6L7 21a2.1 2.1 0 0 1-3-3l9-9a5 5 0 0 1 1-3z"/>
+  </symbol>
+  <symbol id="flag" viewBox="0 0 24 24">
+    <path d="M5 22V3 M5 4c5-5 9 4 15 0v11c-6 4-10-5-15 0"/>
+  </symbol>
+  <symbol id="mic" viewBox="0 0 24 24">
+    <path d="M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0z M5 10v1a7 7 0 0 0 14 0v-1 M12 18v4 M8 22h8"/>
+  </symbol>
+  <symbol id="stop" viewBox="0 0 24 24">
+    <path d="M6 5h12a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z"/>
+  </symbol>
+  <symbol id="chart" viewBox="0 0 24 24">
+    <path d="M3 3v18h18 M8 17v-5 M13 17V8 M18 17V5"/>
+  </symbol>
+  <symbol id="compare" viewBox="0 0 24 24">
+    <path d="M3 8h17 M16 4l4 4-4 4 M21 16H4 M8 12l-4 4 4 4"/>
+  </symbol>
+  <symbol id="diagram" viewBox="0 0 24 24">
+    <path d="M9 3h6v5H9z M3 16h6v5H3z M15 16h6v5h-6z M12 8v4 M6 16v-4h12v4"/>
+  </symbol>
+  <symbol id="refresh" viewBox="0 0 24 24">
+    <path d="M20 7v5h-5 M20 12a8 8 0 0 0-14-5 M4 17v-5h5 M4 12a8 8 0 0 0 14 5"/>
+  </symbol>
+  <symbol id="book" viewBox="0 0 24 24">
+    <path d="M12 6C9 3 6 3 3 4v15c3-1 6-1 9 2 3-3 6-3 9-2V4c-3-1-6-1-9 2z M12 6v15"/>
+  </symbol>
+  <symbol id="list" viewBox="0 0 24 24">
+    <path d="M8 6h12 M8 12h12 M8 18h12 M4 6h.01 M4 12h.01 M4 18h.01"/>
+  </symbol>
+  <symbol id="folder" viewBox="0 0 24 24">
+    <path d="M3 6h7l2 2h9v12H3z"/>
+  </symbol>
+  <symbol id="download" viewBox="0 0 24 24">
+    <path d="M12 3v12 M7 10l5 5 5-5 M4 16v5h16v-5"/>
+  </symbol>
+</svg>

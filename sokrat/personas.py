@@ -19,14 +19,14 @@ class Persona:
 PERSONAS: dict[str, Persona] = {
     "neutral": Persona(
         key="neutral",
-        label="🎭 Нейтральный",
+        label="Нейтральный",
         hint="сбалансированный интервьюер",
         question_style="Стандартный профессиональный тон, сбалансированная глубина.",
         feedback_style="доброжелательный, но честный",
     ),
     "bank": Persona(
         key="bank",
-        label="🏦 Банк / корпорация",
+        label="Банк / корпорация",
         hint="строго, процессы, надёжность",
         question_style=(
             "Тон формальный и строгий. Упор на надёжность, безопасность, отказоустойчивость, "
@@ -37,7 +37,7 @@ PERSONAS: dict[str, Persona] = {
     ),
     "startup": Persona(
         key="startup",
-        label="🚀 Стартап",
+        label="Стартап",
         hint="скорость, ownership, неопределённость",
         question_style=(
             "Тон живой и неформальный. Упор на скорость поставки, ownership, работу в "
@@ -48,7 +48,7 @@ PERSONAS: dict[str, Persona] = {
     ),
     "bigtech": Persona(
         key="bigtech",
-        label="🏢 Big Tech",
+        label="Big Tech",
         hint="масштаб, алгоритмы, system design",
         question_style=(
             "Тон профессиональный и въедливый. Упор на масштабируемость, сложность "

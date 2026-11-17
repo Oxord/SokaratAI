@@ -35,6 +35,24 @@
     return el;
   }
 
+  function icon(name, label) {
+    return s('svg', {
+      class: 'icon', viewBox: '0 0 24 24', focusable: 'false',
+      ...(label ? { role: 'img', 'aria-label': label } : { 'aria-hidden': 'true' }),
+    }, s('use', { href: `/static/icons.svg#${name}` }));
+  }
+
+  function iconLabel(name, text, accessibleLabel) {
+    return [icon(name, accessibleLabel), ' ', text];
+  }
+
+  function setMicButton(button, recording) {
+    const label = recording ? 'Остановить запись' : 'Ответить голосом';
+    button.setAttribute('aria-label', label);
+    button.setAttribute('title', label);
+    button.replaceChildren(icon(recording ? 'stop' : 'mic'));
+  }
+
   function toast(message, isError) {
     toastEl.textContent = message;
     toastEl.className = 'toast' + (isError ? ' err' : '');
@@ -90,11 +108,11 @@
   const label = (list, key) => (list.find((x) => x.key === key) || {}).label || key || '';
 
   function busyButton(btn, text) {
-    const old = btn.textContent;
+    const old = [...btn.childNodes];
     btn.disabled = true;
     btn.textContent = '';
     btn.append(h('span', { class: 'spinner' }), ' ', text);
-    return () => { btn.disabled = false; btn.textContent = old; };
+    return () => { btn.disabled = false; btn.replaceChildren(...old); };
   }
 
   // ── графики (SVG) ──────────────────────────────────────────────────────────
@@ -212,15 +230,15 @@
   // ── лендинг ───────────────────────────────────────────────────────────────
   function landing() {
     const features = [
-      ['📎', 'Вакансия → интервью', 'Вставь ссылку или текст вакансии: Сократ вытащит стек, обязанности и построит вопросы под них.'],
-      ['🏢', 'Профиль компании', 'Продукты и технологии компании из открытых источников — вопросы про её реальные задачи.'],
-      ['📄', 'Резюме и пробелы', 'Загрузи резюме — увидишь, что подтверждено опытом, а чего не хватает для вакансии.'],
-      ['🧩', 'Разбор по STAR', 'Поведенческие ответы по Situation–Task–Action–Result с конкретным советом, как усилить.'],
-      ['🎯', 'Индекс готовности', 'Одно число «готов ли ты к этой вакансии» с прозрачной формулой, а не магией.'],
-      ['📅', 'План подготовки', 'Расписание на 7 дней по твоим пробелам с проверкой на каждый день.'],
-      ['📈', 'Динамика', 'История сессий, рост по навыкам и сравнение готовности к разным вакансиям.'],
-      ['🔥', 'Стресс-режим и персоны', 'Банк, стартап или Big Tech: тон и глубина как у настоящего интервьюера.'],
-      ['🧪', 'Практика', 'Задача на код и мини-system design с разбором по критериям.'],
+      ['paperclip', 'Вакансия → интервью', 'Вставь ссылку или текст вакансии: Сократ вытащит стек, обязанности и построит вопросы под них.'],
+      ['building', 'Профиль компании', 'Продукты и технологии компании из открытых источников — вопросы про её реальные задачи.'],
+      ['file', 'Резюме и пробелы', 'Загрузи резюме — увидишь, что подтверждено опытом, а чего не хватает для вакансии.'],
+      ['layers', 'Разбор по STAR', 'Поведенческие ответы по Situation–Task–Action–Result с конкретным советом, как усилить.'],
+      ['gauge', 'Индекс готовности', 'Оценка от 0 до 100, которая показывает, насколько ты готов к этой вакансии.'],
+      ['calendar', 'План подготовки', 'Расписание на 7 дней по твоим пробелам с проверкой на каждый день.'],
+      ['trend-up', 'Динамика', 'История сессий, рост по навыкам и сравнение готовности к разным вакансиям.'],
+      ['timer', 'Стресс-режим и персоны', 'В стресс-режиме на ответ 90 секунд. Стиль интервьюера можно выбрать отдельно.'],
+      ['clipboard-check', 'Практика', 'Задача на код и мини-system design с разбором по критериям.'],
     ];
     page(
       h('section', { class: 'hero' }, h('div', { class: 'container hero-grid' },
@@ -236,7 +254,7 @@
           h('p', { class: 'hero-note' }, 'Без регистрации можно пройти первое интервью. Аккаунт нужен, чтобы сохранять историю и видеть прогресс.')),
         h('div', { class: 'hero-art' },
           h('img', { src: '/static/mascot.png', alt: 'Сократ в пиксельных очках с кофе' }),
-          h('div', { class: 'bubble b1' }, '✓ Готовность 82/100'),
+          h('div', { class: 'bubble b1' }, iconLabel('check', 'Готовность 82/100')),
           h('div', { class: 'bubble b2' }, 'Знаю, ты справишься')))),
 
       h('section', { class: 'section' }, h('div', { class: 'container' },
@@ -251,7 +269,7 @@
         h('div', { class: 'section-head' }, h('h2', {}, 'Что внутри'),
           h('p', { class: 'muted' }, 'Всё, чтобы подготовка была похожа на настоящее собеседование.')),
         h('div', { class: 'cards' }, features.map(([ico, title, text]) =>
-          h('div', { class: 'card' }, h('div', { class: 'ico' }, ico), h('h3', {}, title), h('p', { class: 'muted', style: 'margin:0' }, text)))))),
+          h('div', { class: 'card' }, h('div', { class: 'ico' }, icon(ico)), h('h3', {}, title), h('p', { class: 'muted', style: 'margin:0' }, text)))))),
 
       h('section', { class: 'section' }, h('div', { class: 'container' },
         h('div', { class: 'cta-band' },
@@ -336,11 +354,11 @@
     if (!v) return null;
     const c = iv.company;
     return h('div', { class: 'stack' },
-      h('div', { class: 'info-box' }, '✅ Вакансия разобрана: ', h('b', {}, v.title || iv.role), v.company ? ` — ${v.company}` : ''),
+      h('div', { class: 'info-box' }, iconLabel('check', 'Вакансия разобрана: '), h('b', {}, v.title || iv.role), v.company ? ` — ${v.company}` : ''),
       v.skills.length ? h('div', {}, h('div', { class: 'muted' }, 'Стек из вакансии'), v.skills.map((k) => h('span', { class: 'tag' }, k))) : null,
       v.responsibilities.length ? h('ul', { style: 'margin:0;padding-left:20px' }, v.responsibilities.slice(0, 4).map((r) => h('li', {}, r))) : null,
       c ? h('div', { class: 'company-card' },
-        h('h4', {}, `🏢 О компании ${c.name}`),
+        h('h4', {}, iconLabel('building', `О компании ${c.name}`)),
         c.industry ? h('div', {}, h('span', { class: 'muted' }, 'Сфера: '), c.industry) : null,
         c.products.length ? h('div', {}, h('span', { class: 'muted' }, 'Продукты: '), c.products.join(', ')) : null,
         c.tech_stack.length ? h('div', {}, h('span', { class: 'muted' }, 'Технологии: '), c.tech_stack.join(', ')) : null,
@@ -350,9 +368,13 @@
 
   function wizStepGoal() {
     const iv = W.iv;
-    const tabs = [['vacancy', '📎 Вакансия'], ['preset', '🎯 Готовая роль'], ['custom', '✏️ Своя роль']];
-    const tabBar = h('div', { class: 'tabs' }, tabs.map(([k, t]) =>
-      h('button', { class: 'tab' + (W.tab === k ? ' active' : ''), onclick: () => { W.tab = k; renderWizard(); } }, t)));
+    const tabs = [
+      ['vacancy', 'paperclip', 'Вакансия'],
+      ['preset', 'target', 'Готовая роль'],
+      ['custom', 'pencil', 'Своя роль'],
+    ];
+    const tabBar = h('div', { class: 'tabs' }, tabs.map(([k, glyph, title]) =>
+      h('button', { class: 'tab' + (W.tab === k ? ' active' : ''), onclick: () => { W.tab = k; renderWizard(); } }, iconLabel(glyph, title))));
 
     let panel;
     if (W.tab === 'vacancy') {
@@ -384,7 +406,7 @@
     }
 
     const chosen = iv.role
-      ? h('div', { class: 'info-box' }, '🎯 Роль: ', h('b', {}, iv.role))
+      ? h('div', { class: 'info-box' }, iconLabel('target', 'Роль: '), h('b', {}, iv.role))
       : null;
     return h('div', { class: 'panel stack' },
       h('h2', {}, 'К какому собеседованию готовимся?'),
@@ -399,9 +421,9 @@
     if (!g) return null;
     return h('div', { class: 'stack' },
       h('div', { class: 'info-box' }, 'Совпадение резюме с вакансией: ', h('b', {}, `${g.coverage_pct}%`)),
-      g.matched.length ? h('div', {}, h('div', { class: 'muted' }, '✅ Подтверждено опытом'), g.matched.map((k) => h('span', { class: 'tag ok' }, k))) : null,
-      g.weak_evidence.length ? h('div', {}, h('div', { class: 'muted' }, '🟡 Указано, но без примеров в опыте'), g.weak_evidence.map((k) => h('span', { class: 'tag warn' }, k))) : null,
-      g.missing.length ? h('div', {}, h('div', { class: 'muted' }, '⚠️ Нет в резюме'), g.missing.map((k) => h('span', { class: 'tag bad' }, k))) : null,
+      g.matched.length ? h('div', {}, h('div', { class: 'muted' }, iconLabel('check', 'Подтверждено опытом')), g.matched.map((k) => h('span', { class: 'tag ok' }, k))) : null,
+      g.weak_evidence.length ? h('div', {}, h('div', { class: 'muted' }, iconLabel('info', 'Указано, но без примеров в опыте')), g.weak_evidence.map((k) => h('span', { class: 'tag warn' }, k))) : null,
+      g.missing.length ? h('div', {}, h('div', { class: 'muted' }, iconLabel('warning', 'Нет в резюме')), g.missing.map((k) => h('span', { class: 'tag bad' }, k))) : null,
       h('p', { class: 'muted', style: 'margin:0' }, 'Интервью сделает упор на пробелы и слабо подтверждённое.'));
   }
 
@@ -409,7 +431,7 @@
     const iv = W.iv;
     const input = h('input', { type: 'file', accept: '.pdf,.docx,.txt,.md', class: 'hidden' });
     const zone = h('div', { class: 'dropzone', tabindex: 0, role: 'button' },
-      h('div', { style: 'font-size:2rem' }, '📄'),
+      h('div', { style: 'font-size:2rem' }, icon('file')),
       h('b', {}, 'Загрузи резюме'),
       h('div', { class: 'muted' }, 'PDF, DOCX или TXT, до 5 МБ. Контакты вырезаются до обработки, файл не сохраняется.'));
     const upload = async (file) => {
@@ -432,7 +454,7 @@
       h('h2', {}, 'Резюме (необязательно)'),
       h('p', { class: 'muted' }, 'С резюме вопросы строятся по твоему реальному опыту и пробелам относительно вакансии.'),
       r ? h('div', { class: 'stack' },
-        h('div', { class: 'info-box' }, '✅ Резюме учтено: ', h('b', {}, r.headline || 'загружено')),
+        h('div', { class: 'info-box' }, iconLabel('check', 'Резюме учтено: '), h('b', {}, r.headline || 'загружено')),
         r.skills.length ? h('div', {}, r.skills.slice(0, 14).map((k) => h('span', { class: 'tag' }, k))) : null,
         gapsView(iv.gaps),
         h('button', { class: 'btn btn-plain btn-sm', onclick: async () => {
@@ -444,11 +466,14 @@
         h('button', { class: 'btn btn-primary', onclick: () => { W.step = 3; renderWizard(); } }, r ? 'Далее →' : 'Пропустить →')));
   }
 
-  function choiceGroup(title, items, current, onPick) {
+  const personaIcons = { neutral: 'user', bank: 'bank', startup: 'rocket', bigtech: 'building' };
+
+  function choiceGroup(title, items, current, onPick, icons = {}) {
     return h('div', {}, h('div', { class: 'muted', style: 'font-weight:600;margin-bottom:8px' }, title),
       h('div', { class: 'chips' }, items.map((it) =>
         h('button', { class: 'chip' + (current === it.key ? ' active' : ''), type: 'button', onclick: () => onPick(it.key) },
-          it.label, it.hint ? h('small', {}, it.hint) : null))));
+          icons[it.key] ? iconLabel(icons[it.key], it.label) : it.label,
+          it.hint ? h('small', {}, it.hint) : null))));
   }
 
   function wizStepParams() {
@@ -478,10 +503,10 @@
       choiceGroup('Уровень', cfg.levels, iv.level, (k) => set({ level: k })),
       choiceGroup('Тип интервью', cfg.types, iv.interview_type, (k) => set({ interview_type: k })),
       choiceGroup('Длина', cfg.modes, iv.mode, (k) => set({ mode: k })),
-      choiceGroup('Интервьюер', cfg.personas, iv.persona, (k) => set({ persona: k })),
+      choiceGroup('Интервьюер', cfg.personas, iv.persona, (k) => set({ persona: k }), personaIcons),
       h('div', { class: 'row' },
-        h('button', { class: 'chip' + (iv.stress ? ' active' : ''), onclick: () => set({ stress: !iv.stress }) }, '🔥 Стресс-режим', h('small', {}, '90 сек, без уточнений')),
-        h('button', { class: 'chip' + (iv.lang === 'en' ? ' active' : ''), onclick: () => set({ lang: iv.lang === 'en' ? 'ru' : 'en' }) }, '🌐 English', h('small', {}, 'интервью на английском'))),
+        h('button', { class: 'chip' + (iv.stress ? ' active' : ''), onclick: () => set({ stress: !iv.stress }) }, iconLabel('timer', 'Стресс-режим'), h('small', {}, '90 сек, без уточнений')),
+        h('button', { class: 'chip' + (iv.lang === 'en' ? ' active' : ''), onclick: () => set({ lang: iv.lang === 'en' ? 'ru' : 'en' }) }, iconLabel('globe', 'English'), h('small', {}, 'интервью на английском'))),
       h('label', { class: 'field' }, h('span', {}, 'Навыки в фокусе (через запятую, необязательно)'), skills),
       h('div', { class: 'row', style: 'justify-content:space-between' },
         h('button', { class: 'btn btn-plain', onclick: () => { W.step = 2; renderWizard(); } }, '← Назад'),
@@ -498,26 +523,26 @@
     if (!star) return null;
     const names = { situation: 'Ситуация', task: 'Задача', action: 'Действия', result: 'Результат' };
     return h('div', {},
-      h('div', { class: 'muted', style: 'font-weight:700;margin-top:8px' }, '🧩 Разбор по STAR'),
+      h('div', { class: 'muted', style: 'font-weight:700;margin-top:8px' }, iconLabel('layers', 'Разбор по STAR')),
       h('div', { class: 'star-grid' }, Object.keys(names).map((k) => {
         const p = (star.parts || {})[k] || {};
         return h('div', { class: 'star-cell ' + (p.present ? 'yes' : 'no') },
-          h('b', {}, `${p.present ? '✅' : '❌'} ${names[k]}`), p.comment || '');
+          h('b', {}, iconLabel(p.present ? 'check' : 'close', names[k], p.present ? 'Есть в ответе' : 'Нет в ответе')), p.comment || '');
       })),
-      star.tip ? h('div', { class: 'info-box' }, '💡 ', star.tip) : null);
+      star.tip ? h('div', { class: 'info-box' }, icon('bulb'), ' ', star.tip) : null);
   }
 
   function feedbackCard(res) {
     const head = h('div', { class: 'fb-head' },
       res.score > 0 ? h('span', { class: 'score-pill' }, `${res.score}/10`) : null,
       h('b', {}, res.verdict),
-      res.elapsed_seconds ? h('span', { class: 'muted' }, `⏱ ${fmtDuration(res.elapsed_seconds)}`) : null);
+      res.elapsed_seconds ? h('span', { class: 'muted' }, iconLabel('clock', `${fmtDuration(res.elapsed_seconds)}`)) : null);
     return h('div', { class: `fb ${res.verdict_key}` }, head,
       h('p', { style: 'margin:0 0 8px' }, res.feedback),
-      res.strengths && res.strengths.length ? h('div', {}, h('b', {}, '👍 Сильно'), h('ul', {}, res.strengths.map((x) => h('li', {}, x)))) : null,
-      res.weaknesses && res.weaknesses.length ? h('div', {}, h('b', {}, '🛠 Над чем поработать'), h('ul', {}, res.weaknesses.map((x) => h('li', {}, x)))) : null,
+      res.strengths && res.strengths.length ? h('div', {}, h('b', {}, iconLabel('check', 'Сильно')), h('ul', {}, res.strengths.map((x) => h('li', {}, x)))) : null,
+      res.weaknesses && res.weaknesses.length ? h('div', {}, h('b', {}, iconLabel('wrench', 'Над чем поработать')), h('ul', {}, res.weaknesses.map((x) => h('li', {}, x)))) : null,
       starView(res.star),
-      res.ideal_answer ? h('div', { class: 'ideal' }, h('b', {}, '💡 Как ответил бы сильный кандидат\n'), res.ideal_answer) : null);
+      res.ideal_answer ? h('div', { class: 'ideal' }, h('b', {}, iconLabel('bulb', 'Как ответил бы сильный кандидат\n')), res.ideal_answer) : null);
   }
 
   async function interviewPage(id) {
@@ -543,8 +568,8 @@
     const ta = h('textarea', { placeholder: 'Напиши ответ… (Ctrl+Enter — отправить)', rows: 3 });
     const sendBtn = h('button', { class: 'btn btn-primary' }, 'Отправить');
     const skipBtn = h('button', { class: 'btn btn-ghost' }, 'Пропустить');
-    const finishBtn = h('button', { class: 'btn btn-plain' }, '🏁 Завершить');
-    const micBtn = S.config.stt ? h('button', { class: 'btn btn-ghost mic', title: 'Ответить голосом' }, '🎤') : null;
+    const finishBtn = h('button', { class: 'btn btn-plain' }, iconLabel('flag', 'Завершить'));
+    const micBtn = S.config.stt ? h('button', { class: 'btn btn-ghost mic', title: 'Ответить голосом', 'aria-label': 'Ответить голосом' }, icon('mic')) : null;
     const actions = h('div', { class: 'composer-actions' }, sendBtn, skipBtn, micBtn, h('span', { class: 'grow' }), finishBtn);
     const composer = h('div', { class: 'composer' }, h('div', { class: 'composer-inner' }, ta, actions));
 
@@ -624,7 +649,7 @@
     async function send(text, skip) {
       if (busy) return;
       if (!skip && !text.trim()) { toast('Напиши ответ или нажми «Пропустить»', true); return; }
-      addUser(skip ? '⏭ Пропустить вопрос' : text.trim());
+      addUser(skip ? iconLabel('skip', 'Пропустить вопрос') : text.trim());
       ta.value = '';
       setBusy(true);
       const typing = h('div', { class: 'msg' }, h('div', { class: 'bubble-msg' }, h('span', { class: 'typing' }, h('i'), h('i'), h('i'))));
@@ -686,7 +711,7 @@
     src.connect(proc);
     proc.connect(ctx.destination);
     btn.classList.add('rec');
-    btn.textContent = '⏹';
+    setMicButton(btn, true);
     const limit = setTimeout(() => recorder && recorder.stop(), 55000);
     recorder = {
       stop: async () => {
@@ -697,7 +722,7 @@
         const rate = ctx.sampleRate;
         ctx.close();
         btn.classList.remove('rec');
-        btn.textContent = '🎤';
+        setMicButton(btn, false);
         const total = chunks.reduce((n, c) => n + c.length, 0);
         if (!total) return;
         const flat = new Float32Array(total);
@@ -741,14 +766,14 @@
         h('p', { class: 'muted', style: 'margin:0 0 8px' }, `${r.role} · ${r.level} · ${r.type_label}${r.company ? ' · ' + r.company : ''}`),
         h('div', {}, h('span', { class: 'tag' }, `${r.total_score}/${r.max_possible} баллов`),
           r.skipped ? h('span', { class: 'tag warn' }, `пропущено: ${r.skipped}`) : null,
-          r.total_time_seconds ? h('span', { class: 'tag' }, `⏱ ${fmtDuration(r.total_time_seconds)}`) : null,
-          r.stress ? h('span', { class: 'tag bad' }, '🔥 стресс-режим') : null)));
+          r.total_time_seconds ? h('span', { class: 'tag' }, iconLabel('clock', `${fmtDuration(r.total_time_seconds)}`)) : null,
+          r.stress ? h('span', { class: 'tag bad' }, iconLabel('timer', 'стресс-режим')) : null)));
 
     const blocks = [hero];
 
     if (readiness) {
       blocks.push(h('div', { class: 'panel' },
-        h('h3', {}, `🎯 Индекс готовности к вакансии: ${readiness.index}/100 — ${readiness.label}`),
+        h('h3', {}, iconLabel('gauge', `Индекс готовности к вакансии: ${readiness.index}/100 — ${readiness.label}`)),
         readiness.components.map((c) => h('div', { class: 'dim-row' },
           h('span', {}, c.name, h('span', { class: 'muted' }, `  вес ${c.weight_pct}%`)),
           h('div', { class: 'meter ' + pctClass(c.value) }, h('i', { style: `width:${c.value}%` })),
@@ -757,49 +782,49 @@
 
     const row2 = [];
     if (r.has_dimensions) {
-      row2.push(h('div', { class: 'panel' }, h('h3', {}, '📊 Профиль интервью'), h('div', { class: 'center' }, radar(r.dimensions)),
+      row2.push(h('div', { class: 'panel' }, h('h3', {}, iconLabel('chart', 'Профиль интервью')), h('div', { class: 'center' }, radar(r.dimensions)),
         r.dimensions.map((d) => h('div', { class: 'dim-row' }, h('span', {}, d.label),
           h('div', { class: 'meter ' + pctClass(d.value * 10) }, h('i', { style: `width:${d.value * 10}%` })), h('span', {}, d.value)))));
     }
     if (r.skills_coverage && r.skills_coverage.length) {
-      row2.push(h('div', { class: 'panel' }, h('h3', {}, '🎯 Покрытие навыков'),
+      row2.push(h('div', { class: 'panel' }, h('h3', {}, iconLabel('target', 'Покрытие навыков')),
         r.skills_coverage.map((e) => e.questions_count
           ? h('div', { class: 'dim-row' }, h('span', {}, e.skill),
             h('div', { class: 'meter ' + pctClass(e.avg_score * 10) }, h('i', { style: `width:${e.avg_score * 10}%` })), h('span', {}, e.avg_score))
-          : h('div', { class: 'dim-row' }, h('span', {}, e.skill), h('span', { class: 'muted' }, 'не раскрыт ⚠️'), h('span', {}, '—')))));
+          : h('div', { class: 'dim-row' }, h('span', {}, e.skill), h('span', { class: 'muted' }, iconLabel('warning', 'не раскрыт')), h('span', {}, '—')))));
     }
     if (row2.length) blocks.push(h('div', { class: row2.length > 1 ? 'grid-2' : '' }, row2));
 
-    if (r.gap_analysis) blocks.push(h('div', { class: 'panel' }, h('h3', {}, '📄 Резюме ↔ вакансия'), gapsView(r.gap_analysis)));
+    if (r.gap_analysis) blocks.push(h('div', { class: 'panel' }, h('h3', {}, iconLabel('file', 'Резюме ↔ вакансия')), gapsView(r.gap_analysis)));
 
     if (r.star) {
       const missed = { situation: 'Ситуация', task: 'Задача', action: 'Действия', result: 'Результат' }[r.star.most_missed];
-      blocks.push(h('div', { class: 'panel' }, h('h3', {}, '🧩 Поведенческие ответы (STAR)'),
+      blocks.push(h('div', { class: 'panel' }, h('h3', {}, iconLabel('layers', 'Поведенческие ответы (STAR)')),
         h('p', { style: 'margin:0' }, `Полнота структуры: `, h('b', {}, `${r.star.avg_completeness_pct}%`), ` по ${r.star.answers_count} ответам.`,
           missed ? [' Чаще всего не хватает: ', h('b', {}, missed), '.'] : '')));
     }
 
     if (r.dynamics) {
       const d = r.dynamics;
-      const delta = (v) => (v > 0.5 ? `📈 +${v}` : v < -0.5 ? `📉 ${v}` : '➖ 0');
-      blocks.push(h('div', { class: 'panel' }, h('h3', {}, '📈 Динамика по этой роли'),
-        h('p', {}, `Сессий: `, h('b', {}, d.sessions_count), ` · к прошлой: `, h('b', {}, `${delta(d.delta_vs_last)} п.п.`),
-          d.sessions_count > 2 ? [` · с первой: `, h('b', {}, `${delta(d.delta_vs_first)} п.п.`)] : ''),
+      const delta = (v) => (v > 0.5 ? iconLabel('trend-up', `+${v}`) : v < -0.5 ? iconLabel('trend-down', `${v}`) : iconLabel('minus', '0'));
+      blocks.push(h('div', { class: 'panel' }, h('h3', {}, iconLabel('trend-up', 'Динамика по этой роли')),
+        h('p', {}, `Сессий: `, h('b', {}, d.sessions_count), ` · к прошлой: `, h('b', {}, delta(d.delta_vs_last), ' п.п.'),
+          d.sessions_count > 2 ? [` · с первой: `, h('b', {}, delta(d.delta_vs_first), ' п.п.')] : ''),
         lineChart(d.points.map((v, i) => ({ value: v, label: i === d.points.length - 1 ? 'сейчас' : String(i + 1) })), { title: 'Прогресс по роли' })));
     }
     if (r.other_vacancies && r.other_vacancies.length) {
-      blocks.push(h('div', { class: 'panel' }, h('h3', {}, '🆚 Готовность к другим вакансиям'),
+      blocks.push(h('div', { class: 'panel' }, h('h3', {}, iconLabel('compare', 'Готовность к другим вакансиям')),
         r.other_vacancies.map((o) => h('div', { class: 'dim-row' }, h('span', {}, `${o.company}`, h('span', { class: 'muted' }, ` · ${o.role}`)),
           h('div', { class: 'meter ' + pctClass(o.readiness) }, h('i', { style: `width:${o.readiness}%` })), h('span', {}, o.readiness)))));
     }
 
-    if (r.recommendation) blocks.push(h('div', { class: 'info-box', style: 'font-size:1.02rem' }, '💡 ', r.recommendation));
+    if (r.recommendation) blocks.push(h('div', { class: 'info-box', style: 'font-size:1.02rem' }, icon('bulb'), ' ', r.recommendation));
 
     // Действия
     const extra = h('div', { class: 'stack' });
     const actions = h('div', { class: 'sticky-actions' });
     if (!saved) {
-      const planBtn = h('button', { class: 'btn btn-primary' }, '📅 План подготовки на 7 дней');
+      const planBtn = h('button', { class: 'btn btn-primary' }, iconLabel('calendar', 'План подготовки на 7 дней'));
       planBtn.addEventListener('click', async () => {
         const done = busyButton(planBtn, 'Составляю план…');
         try {
@@ -810,7 +835,7 @@
       });
       actions.append(planBtn);
       for (const k of S.config.practice) {
-        const b = h('button', { class: 'btn btn-ghost' }, k.key === 'code' ? '🧪 Задача на код' : '🏗 System design');
+        const b = h('button', { class: 'btn btn-ghost' }, k.key === 'code' ? iconLabel('code', 'Задача на код') : iconLabel('diagram', 'System design'));
         b.addEventListener('click', async () => {
           const done = busyButton(b, 'Готовлю задание…');
           try { extra.prepend(practiceView(id, await api(`/api/interviews/${id}/practice`, { method: 'POST', json: { kind: k.key } }))); }
@@ -819,9 +844,9 @@
         });
         actions.append(b);
       }
-      actions.append(h('a', { class: 'btn btn-ghost', href: `/api/interviews/${id}/report.md`, download: '' }, '📄 Скачать отчёт'));
+      actions.append(h('a', { class: 'btn btn-ghost', href: `/api/interviews/${id}/report.md`, download: '' }, iconLabel('download', 'Скачать отчёт')));
     }
-    actions.append(h('a', { class: 'btn btn-plain', href: '#/new' }, '🔄 Новое интервью'));
+    actions.append(h('a', { class: 'btn btn-plain', href: '#/new' }, iconLabel('refresh', 'Новое интервью')));
     if (S.user) actions.append(h('a', { class: 'btn btn-plain', href: '#/cabinet' }, 'Кабинет'));
     blocks.push(actions, extra);
 
@@ -832,7 +857,7 @@
 
     // Материалы
     if (r.resources && r.resources.length) {
-      blocks.push(h('div', { class: 'panel' }, h('h3', {}, '📚 Что подтянуть'),
+      blocks.push(h('div', { class: 'panel' }, h('h3', {}, iconLabel('book', 'Что подтянуть')),
         r.resources.map((t) => h('div', { style: 'margin-bottom:14px' },
           h('b', {}, t.topic), t.why_to_study ? h('div', { class: 'muted' }, t.why_to_study) : null,
           h('ul', { style: 'margin:6px 0 0;padding-left:20px' }, (t.resources || []).map((x) => h('li', {},
@@ -842,7 +867,7 @@
     }
 
     // По вопросам
-    blocks.push(h('div', {}, h('h3', {}, '📋 По вопросам'),
+    blocks.push(h('div', {}, h('h3', {}, iconLabel('list', 'По вопросам')),
       r.items.map((it) => h('details', { class: 'acc' },
         h('summary', {},
           h('span', { class: 'score-pill' }, it.score === 0 ? '—' : `${it.score}/10`),
@@ -850,21 +875,21 @@
         h('div', { class: 'body' },
           it.answer ? h('p', {}, h('b', {}, 'Твой ответ: '), it.answer) : null,
           it.feedback ? h('p', {}, it.feedback) : null,
-          it.strengths && it.strengths.length ? h('div', {}, h('b', {}, '👍 Сильно'), h('ul', {}, it.strengths.map((x) => h('li', {}, x)))) : null,
-          it.weaknesses && it.weaknesses.length ? h('div', {}, h('b', {}, '🛠 Поработать'), h('ul', {}, it.weaknesses.map((x) => h('li', {}, x)))) : null,
+          it.strengths && it.strengths.length ? h('div', {}, h('b', {}, iconLabel('check', 'Сильно')), h('ul', {}, it.strengths.map((x) => h('li', {}, x)))) : null,
+          it.weaknesses && it.weaknesses.length ? h('div', {}, h('b', {}, iconLabel('wrench', 'Поработать')), h('ul', {}, it.weaknesses.map((x) => h('li', {}, x)))) : null,
           starView(it.star),
-          it.ideal_answer ? h('div', { class: 'ideal' }, h('b', {}, '💡 Эталон\n'), it.ideal_answer) : null)))));
+          it.ideal_answer ? h('div', { class: 'ideal' }, h('b', {}, iconLabel('bulb', 'Эталон\n')), it.ideal_answer) : null)))));
 
     page(h('div', { class: 'container report stack' }, blocks));
   }
 
   function planView(p) {
     return h('div', { class: 'panel' },
-      h('h3', {}, `📅 План подготовки · ~${Math.round(p.total_minutes / 60 * 10) / 10} ч`),
+      h('h3', {}, iconLabel('calendar', `План подготовки · ~${Math.round(p.total_minutes / 60 * 10) / 10} ч`)),
       p.days.map((d) => h('div', { class: 'plan-day' },
-        h('b', {}, `День ${d.day} — ${d.focus}`), h('span', { class: 'muted' }, `  ⏱ ${d.minutes} мин`),
+        h('b', {}, `День ${d.day} — ${d.focus}`), h('span', { class: 'muted' }, iconLabel('clock', `${d.minutes} мин`)),
         h('ul', { style: 'margin:6px 0' }, d.tasks.map((t) => h('li', {}, t))),
-        d.checkpoint ? h('div', {}, '✅ ', h('b', {}, 'Проверка: '), d.checkpoint) : null)),
+        d.checkpoint ? h('div', {}, icon('check'), ' ', h('b', {}, 'Проверка: '), d.checkpoint) : null)),
       h('p', { class: 'muted', style: 'margin:0' }, 'После плана пройди интервью заново — индекс готовности и динамика покажут прогресс.'));
   }
 
@@ -879,13 +904,13 @@
         out.replaceChildren(h('div', { class: 'fb ' + (ev.score >= 8 ? 'excellent' : ev.score >= 6 ? 'good' : 'needs_work') },
           h('div', { class: 'fb-head' }, h('span', { class: 'score-pill' }, `${ev.score}/10`), h('b', {}, `Критериев выполнено: ${ev.met}/${ev.criteria.length}`)),
           ev.summary ? h('p', {}, ev.summary) : null,
-          h('ul', {}, ev.criteria.map((c) => h('li', {}, `${c.met ? '✅' : '❌'} `, h('b', {}, c.name), c.comment ? ` — ${c.comment}` : ''))),
+          h('ul', {}, ev.criteria.map((c) => h('li', {}, icon(c.met ? 'check' : 'close', c.met ? 'Выполнено' : 'Не выполнено'), ' ', h('b', {}, c.name), c.comment ? ` — ${c.comment}` : ''))),
           ev.improvement ? h('div', { class: 'ideal' }, h('b', {}, 'Как усилить решение\n'), ev.improvement) : null));
       } catch (e) { toast(e.message, true); }
       done();
     });
     return h('div', { class: 'panel stack' },
-      h('h3', {}, `🧪 ${task.kind_label}: ${task.title}`),
+      h('h3', {}, iconLabel(task.kind === 'code' ? 'code' : 'diagram', `${task.kind_label}: ${task.title}`)),
       h('p', { style: 'white-space:pre-wrap;margin:0' }, task.statement),
       h('div', {}, h('b', {}, 'Критерии оценки'), h('ul', { style: 'margin:6px 0' }, task.rubric.map((c) => h('li', {}, c)))),
       task.hints.length ? h('p', { class: 'muted' }, 'Подсказки: ' + task.hints.join('; ')) : null,
@@ -926,17 +951,17 @@
         h('div', { class: 'card stat' }, h('div', { class: 'num' }, `${st.average}%`), h('div', { class: 'muted' }, 'средний результат')),
         h('div', { class: 'card stat' }, h('div', { class: 'num' }, st.trend === null ? '—' : (st.trend > 0 ? `+${st.trend}` : st.trend)),
           h('div', { class: 'muted' }, 'динамика п.п. (с первой сессии)'))),
-      roles.length ? h('div', { class: 'panel' }, h('div', { class: 'row' }, h('h3', { style: 'margin:0' }, '📈 Прогресс'), h('span', { class: 'grow' }), select), chartHolder) : null,
+      roles.length ? h('div', { class: 'panel' }, h('div', { class: 'row' }, h('h3', { style: 'margin:0' }, iconLabel('trend-up', 'Прогресс')), h('span', { class: 'grow' }), select), chartHolder) : null,
       h('div', { class: 'grid-2' },
-        h('div', { class: 'panel' }, h('h3', {}, '🎯 Готовность к вакансиям'),
+        h('div', { class: 'panel' }, h('h3', {}, iconLabel('gauge', 'Готовность к вакансиям')),
           c.companies.length ? c.companies.map((x) => h('div', { class: 'dim-row' },
             h('span', {}, x.company, h('span', { class: 'muted' }, ` · ${x.role}`)),
             h('div', { class: 'meter ' + pctClass(x.readiness) }, h('i', { style: `width:${x.readiness}%` })), h('span', {}, x.readiness)))
             : h('p', { class: 'muted' }, 'Пройди интервью по вакансии — здесь появится индекс готовности по компаниям.')),
-        h('div', { class: 'panel' }, h('h3', {}, '🔁 Стоит повторить'),
+        h('div', { class: 'panel' }, h('h3', {}, iconLabel('refresh', 'Стоит повторить')),
           c.weak_topics.length ? h('ul', { style: 'margin:0;padding-left:20px' }, c.weak_topics.map((w) => h('li', {}, w.topic, h('span', { class: 'muted' }, ` · ${w.role}`))))
             : h('p', { class: 'muted' }, 'Слабых тем пока нет — отлично!'))),
-      h('div', { class: 'panel' }, h('h3', {}, '🗂 История интервью'), sessions)));
+      h('div', { class: 'panel' }, h('h3', {}, iconLabel('folder', 'История интервью')), sessions)));
   }
 
   // ── роутинг ───────────────────────────────────────────────────────────────

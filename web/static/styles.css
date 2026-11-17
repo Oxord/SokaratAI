@@ -69,6 +69,18 @@ button { font: inherit; cursor: pointer; }
 .nav-links a.link { color: var(--ink-2); font-weight: 600; padding: 8px 12px; border-radius: 10px; }
 .nav-links a.link:hover { background: var(--bg-soft); text-decoration: none; }
 
+.icon {
+  display: inline-block;
+  width: 1em; height: 1em;
+  flex: none;
+  vertical-align: -.125em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 /* ── Кнопки ────────────────────────────────────────────────────────────── */
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
@@ -124,7 +136,7 @@ button { font: inherit; cursor: pointer; }
 .card h3 { margin-bottom: 6px; }
 .card .ico {
   width: 44px; height: 44px; border-radius: 12px; background: var(--blue-50); color: var(--blue);
-  display: grid; place-items: center; font-size: 1.35rem; margin-bottom: 14px;
+  display: grid; place-items: center; font-size: 1.5rem; margin-bottom: 14px;
 }
 .steps { counter-reset: s; display: grid; gap: 18px; grid-template-columns: repeat(3, 1fr); }
 .step { background: #fff; border-radius: var(--radius); padding: 24px; border: 1px solid var(--line); position: relative; }
@@ -240,6 +252,8 @@ input:focus, textarea:focus, select:focus { outline: none; border-color: var(--b
 .composer-inner { width: min(780px, 100% - 32px); margin-inline: auto; }
 .composer textarea { min-height: 76px; max-height: 240px; }
 .composer-actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; align-items: center; }
+.mic { min-width: 44px; min-height: 44px; padding: 10px; }
+.mic .icon { width: 20px; height: 20px; }
 .mic.rec { background: var(--red); color: #fff; border-color: var(--red); animation: pulse 1s infinite; }
 .typing { display: inline-flex; gap: 5px; padding: 6px 2px; }
 .typing i { width: 8px; height: 8px; border-radius: 50%; background: var(--blue); opacity: .35; animation: blink 1s infinite; }
