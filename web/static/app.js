@@ -102,13 +102,13 @@
     const r = 62, c = 2 * Math.PI * r;
     const color = pct >= 75 ? 'var(--green)' : pct >= 50 ? 'var(--blue)' : pct >= 30 ? 'var(--amber)' : 'var(--red)';
     return h('div', { class: 'ring', style: `width:${size}px;height:${size}px` },
-      s('svg', { viewBox: '0 0 150 150' },
+      s('svg', { viewBox: '0 0 150 150', 'aria-hidden': 'true' },
         s('circle', { cx: 75, cy: 75, r, fill: 'none', stroke: 'var(--blue-50)', 'stroke-width': 14 }),
         s('circle', {
           cx: 75, cy: 75, r, fill: 'none', stroke: color, 'stroke-width': 14, 'stroke-linecap': 'round',
           'stroke-dasharray': c, 'stroke-dashoffset': c * (1 - Math.max(0, Math.min(100, pct)) / 100),
         })),
-      h('div', { class: 'val' }, `${Math.round(pct)}%`));
+      h('div', { class: 'val' }, h('span', { class: 'sr-only' }, 'Результат: '), `${pct}%`));
   }
 
   function radar(dims) {
@@ -198,8 +198,17 @@
   }
 
   function loading(text) {
-    page(h('div', { class: 'loading-screen' },
-      h('div', {}, h('span', { class: 'spinner' }), h('p', { class: 'muted', style: 'margin-top:12px' }, text || 'Загрузка…'))));
+    page(h('main', { class: 'loading-screen' },
+      h('div', { role: 'status' }, h('span', { class: 'spinner', 'aria-hidden': 'true' }),
+        h('p', { class: 'muted', style: 'margin-top:12px' }, text || 'Загрузка…'))));
+  }
+
+  function retryPage(title, message, retry) {
+    const button = h('button', { class: 'btn btn-primary', onclick: retry }, 'Повторить загрузку');
+    page(h('main', { class: 'narrow wizard' }, h('div', { class: 'panel stack' },
+      h('h2', {}, title), h('p', { class: 'error-box', role: 'alert' }, message),
+      h('div', { class: 'row' }, button, location.hash !== '#/new' ? h('a', { href: '#/new' }, 'Новое интервью') : null))));
+    button.focus();
   }
 
   async function logout() {
@@ -303,7 +312,7 @@
   }
 
   // ── мастер подготовки ─────────────────────────────────────────────────────
-  const W = { iv: null, step: 1, tab: 'vacancy' };
+  const W = { iv: null, step: 1, tab: 'vacancy', starting: false };
 
   async function wizard() {
     if (!S.config.llm_ready) {
@@ -315,20 +324,28 @@
     if (!W.iv || W.iv.step !== 'setup') {
       loading('Готовлю сессию…');
       try { W.iv = await api('/api/interviews', { method: 'POST' }); W.step = 1; W.tab = 'vacancy'; }
-      catch (e) { toast(e.message, true); return; }
+      catch (e) { retryPage('Не удалось подготовить интервью', e.message, wizard); return; }
     }
     renderWizard();
   }
 
   function stepsBar() {
     const names = ['Куда идёшь', 'Резюме', 'Настройки'];
-    return h('div', { class: 'progress-steps' }, names.map((n, i) =>
-      h('div', { class: 'ps' + (W.step === i + 1 ? ' active' : W.step > i + 1 ? ' done' : '') }, `${i + 1}. ${n}`)));
+    return h('ol', { class: 'progress-steps', 'aria-label': 'Настройка интервью' }, names.map((n, i) =>
+      h('li', { class: 'ps' + (W.step === i + 1 ? ' active' : W.step > i + 1 ? ' done' : ''),
+        'aria-current': W.step === i + 1 ? 'step' : null }, `${i + 1}. ${n}`)));
   }
 
   function renderWizard() {
+    if (W.starting) return;
+    const focusKey = document.activeElement.dataset.wizardControl;
     const body = W.step === 1 ? wizStepGoal() : W.step === 2 ? wizStepResume() : wizStepParams();
-    page(h('div', { class: 'narrow wizard' }, stepsBar(), body));
+    const title = body.querySelector('h2');
+    title.tabIndex = -1;
+    page(h('main', { class: 'narrow wizard' }, stepsBar(), body));
+    const previous = Array.from(body.querySelectorAll('[data-wizard-control]'))
+      .find((el) => el.dataset.wizardControl === focusKey);
+    (previous || title).focus();
   }
 
   function vacancySummary(iv) {
@@ -352,7 +369,8 @@
     const iv = W.iv;
     const tabs = [['vacancy', '📎 Вакансия'], ['preset', '🎯 Готовая роль'], ['custom', '✏️ Своя роль']];
     const tabBar = h('div', { class: 'tabs' }, tabs.map(([k, t]) =>
-      h('button', { class: 'tab' + (W.tab === k ? ' active' : ''), onclick: () => { W.tab = k; renderWizard(); } }, t)));
+      h('button', { class: 'tab' + (W.tab === k ? ' active' : ''), 'aria-pressed': String(W.tab === k),
+        'data-wizard-control': k, onclick: () => { W.tab = k; renderWizard(); } }, t)));
 
     let panel;
     if (W.tab === 'vacancy') {
@@ -364,11 +382,13 @@
         try { W.iv = await api(`/api/interviews/${iv.id}/vacancy`, { method: 'POST', json: { text: ta.value } }); renderWizard(); }
         catch (e) { toast(e.message, true); done(); }
       });
-      panel = h('div', { class: 'stack' }, ta, h('div', { class: 'row' }, btn,
+      panel = h('div', { class: 'stack' }, h('label', { class: 'field' }, h('span', {}, 'Ссылка или текст вакансии'), ta),
+        h('div', { class: 'row' }, btn,
         h('span', { class: 'muted', style: 'font-size:.9rem' }, 'Совет: если ссылка не открывается, вставь текст вакансии.')));
     } else if (W.tab === 'preset') {
       panel = h('div', { class: 'chips' }, S.config.roles.map((r) =>
-        h('button', { class: 'chip' + (iv.role === r && !iv.vacancy ? ' active' : ''), onclick: async () => {
+        h('button', { class: 'chip' + (iv.role === r && !iv.vacancy ? ' active' : ''),
+          'aria-pressed': String(iv.role === r && !iv.vacancy), 'data-wizard-control': `role-${r}`, onclick: async () => {
           try { W.iv = await api(`/api/interviews/${iv.id}/role`, { method: 'POST', json: { role: r, custom: false } }); renderWizard(); }
           catch (e) { toast(e.message, true); }
         } }, r)));
@@ -380,7 +400,7 @@
         try { W.iv = await api(`/api/interviews/${iv.id}/role`, { method: 'POST', json: { role: inp.value, custom: true } }); renderWizard(); }
         catch (e) { toast(e.message, true); done(); }
       });
-      panel = h('div', { class: 'row' }, h('div', { class: 'grow' }, inp), btn);
+      panel = h('div', { class: 'row' }, h('label', { class: 'field grow' }, h('span', {}, 'Название роли'), inp), btn);
     }
 
     const chosen = iv.role
@@ -408,10 +428,10 @@
   function wizStepResume() {
     const iv = W.iv;
     const input = h('input', { type: 'file', accept: '.pdf,.docx,.txt,.md', class: 'hidden' });
-    const zone = h('div', { class: 'dropzone', tabindex: 0, role: 'button' },
-      h('div', { style: 'font-size:2rem' }, '📄'),
+    const zone = h('button', { class: 'dropzone', type: 'button', 'aria-label': 'Загрузить резюме', 'aria-describedby': 'resume-upload-help' },
+      h('span', { style: 'font-size:2rem', 'aria-hidden': 'true' }, '📄'),
       h('b', {}, 'Загрузи резюме'),
-      h('div', { class: 'muted' }, 'PDF, DOCX или TXT, до 5 МБ. Контакты вырезаются до обработки, файл не сохраняется.'));
+      h('span', { class: 'muted', id: 'resume-upload-help' }, 'PDF, DOCX или TXT, до 5 МБ. Контакты вырезаются до обработки, файл не сохраняется.'));
     const upload = async (file) => {
       if (!file) return;
       const fd = new FormData();
@@ -421,7 +441,6 @@
       catch (e) { toast(e.message, true); renderWizard(); }
     };
     zone.addEventListener('click', () => input.click());
-    zone.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') input.click(); });
     input.addEventListener('change', () => upload(input.files[0]));
     zone.addEventListener('dragover', (e) => { e.preventDefault(); zone.classList.add('drag'); });
     zone.addEventListener('dragleave', () => zone.classList.remove('drag'));
@@ -447,7 +466,8 @@
   function choiceGroup(title, items, current, onPick) {
     return h('div', {}, h('div', { class: 'muted', style: 'font-weight:600;margin-bottom:8px' }, title),
       h('div', { class: 'chips' }, items.map((it) =>
-        h('button', { class: 'chip' + (current === it.key ? ' active' : ''), type: 'button', onclick: () => onPick(it.key) },
+        h('button', { class: 'chip' + (current === it.key ? ' active' : ''), type: 'button',
+          'aria-pressed': String(current === it.key), 'data-wizard-control': `${title}-${it.key}`, onclick: () => onPick(it.key) },
           it.label, it.hint ? h('small', {}, it.hint) : null))));
   }
 
@@ -461,18 +481,34 @@
     skills.addEventListener('change', () => set({ skills: skills.value }));
     const ready = iv.level && iv.interview_type;
     const startBtn = h('button', { class: 'btn btn-primary btn-lg', disabled: !ready }, 'Начать интервью →');
+    const startStatus = h('p', { class: 'composer-status', role: 'status' });
+    const startError = h('p', { class: 'composer-error', role: 'alert' });
     startBtn.addEventListener('click', async () => {
-      const done = busyButton(startBtn, 'Готовлю вопросы…');
+      if (W.starting) return;
+      W.starting = true;
+      const controls = Array.from(panel.querySelectorAll('button:enabled, input:enabled'));
+      controls.forEach((control) => { control.disabled = true; });
+      startError.textContent = '';
+      startStatus.textContent = 'Готовлю вопросы…';
+      const routeHash = location.hash;
       try {
         await api(`/api/interviews/${iv.id}/params`, { method: 'POST', json: { skills: skills.value } });
         const res = await api(`/api/interviews/${iv.id}/start`, { method: 'POST' });
-        S.first[iv.id] = res.question;
-        const id = iv.id;
         W.iv = null;
-        location.hash = `#/interview/${id}`;
-      } catch (e) { toast(e.message, true); done(); }
+        if (location.hash === routeHash) {
+          S.first[iv.id] = res.question;
+          location.hash = `#/interview/${iv.id}`;
+        }
+      } catch (e) {
+        controls.forEach((control) => { control.disabled = false; });
+        startStatus.textContent = '';
+        startError.textContent = e.message;
+        if (startBtn.isConnected) startBtn.focus();
+      } finally {
+        W.starting = false;
+      }
     });
-    return h('div', { class: 'panel stack' },
+    const panel = h('div', { class: 'panel stack' },
       h('h2', {}, 'Настрой интервью'),
       iv.vacancy ? h('p', { class: 'muted' }, 'Уровень, тип и навыки подобраны по вакансии — поправь, если нужно.') : null,
       choiceGroup('Уровень', cfg.levels, iv.level, (k) => set({ level: k })),
@@ -480,12 +516,16 @@
       choiceGroup('Длина', cfg.modes, iv.mode, (k) => set({ mode: k })),
       choiceGroup('Интервьюер', cfg.personas, iv.persona, (k) => set({ persona: k })),
       h('div', { class: 'row' },
-        h('button', { class: 'chip' + (iv.stress ? ' active' : ''), onclick: () => set({ stress: !iv.stress }) }, '🔥 Стресс-режим', h('small', {}, '90 сек, без уточнений')),
-        h('button', { class: 'chip' + (iv.lang === 'en' ? ' active' : ''), onclick: () => set({ lang: iv.lang === 'en' ? 'ru' : 'en' }) }, '🌐 English', h('small', {}, 'интервью на английском'))),
+        h('button', { class: 'chip' + (iv.stress ? ' active' : ''), 'aria-pressed': String(Boolean(iv.stress)),
+          'data-wizard-control': 'stress', onclick: () => set({ stress: !iv.stress }) }, '🔥 Стресс-режим', h('small', {}, '90 сек, без уточнений')),
+        h('button', { class: 'chip' + (iv.lang === 'en' ? ' active' : ''), 'aria-pressed': String(iv.lang === 'en'),
+          'data-wizard-control': 'language', onclick: () => set({ lang: iv.lang === 'en' ? 'ru' : 'en' }) }, '🌐 English', h('small', {}, 'интервью на английском'))),
       h('label', { class: 'field' }, h('span', {}, 'Навыки в фокусе (через запятую, необязательно)'), skills),
+      startStatus, startError,
       h('div', { class: 'row', style: 'justify-content:space-between' },
         h('button', { class: 'btn btn-plain', onclick: () => { W.step = 2; renderWizard(); } }, '← Назад'),
         startBtn));
+    return panel;
   }
 
   // ── интервью ──────────────────────────────────────────────────────────────
@@ -522,67 +562,119 @@
 
   async function interviewPage(id) {
     stopTimer();
+    const routeHash = location.hash;
+    const isActive = () => location.hash === routeHash;
     let q = S.first[id];
     if (!q) {
       loading('Открываю интервью…');
       try {
         const res = await api(`/api/interviews/${id}/question`);
-        if (res.finished) { location.hash = `#/report/${id}`; return; }
+        if (!isActive()) return;
+        if (res.finished) {
+          try { await api(`/api/interviews/${id}/report`); }
+          catch (e) {
+            if (!isActive()) return;
+            if (e.status !== 400) throw e;
+            loading('Формирую отчёт…');
+            await api(`/api/interviews/${id}/finish`, { method: 'POST' });
+          }
+          if (isActive()) location.hash = `#/report/${id}`;
+          return;
+        }
         q = res.question;
-      } catch (e) { toast(e.message, true); location.hash = '#/new'; return; }
+      } catch (e) {
+        if (isActive()) retryPage('Не удалось открыть интервью', e.message, () => interviewPage(id));
+        return;
+      }
     }
     delete S.first[id];
 
-    const thread = h('div', { class: 'thread' });
-    const topBar = h('div', { class: 'iv-top' });
-    const bar = h('i', { style: 'width:0%' });
+    const thread = h('div', { class: 'thread', role: 'log', 'aria-label': 'Ход интервью' });
+    const topBar = h('div', { class: 'narrow iv-top' });
+    const progress = h('progress', { class: 'bar', max: q.max, value: 0, 'aria-label': 'Обработано вопросов' });
     const counter = h('b', {}, '');
-    const timer = h('span', { class: 'timer' }, '0:00');
-    topBar.append(counter, h('div', { class: 'bar' }, bar), timer);
+    const coverage = h('span', { class: 'muted iv-coverage', 'aria-hidden': 'true' });
+    const timer = h('span', { class: 'timer', role: 'timer', 'aria-label': 'Время на текущий вопрос' }, '0:00');
+    topBar.append(h('div', {}, counter, coverage), progress, timer);
 
-    const ta = h('textarea', { placeholder: 'Напиши ответ… (Ctrl+Enter — отправить)', rows: 3 });
-    const sendBtn = h('button', { class: 'btn btn-primary' }, 'Отправить');
-    const skipBtn = h('button', { class: 'btn btn-ghost' }, 'Пропустить');
-    const finishBtn = h('button', { class: 'btn btn-plain' }, '🏁 Завершить');
-    const micBtn = S.config.stt ? h('button', { class: 'btn btn-ghost mic', title: 'Ответить голосом' }, '🎤') : null;
-    const actions = h('div', { class: 'composer-actions' }, sendBtn, skipBtn, micBtn, h('span', { class: 'grow' }), finishBtn);
-    const composer = h('div', { class: 'composer' }, h('div', { class: 'composer-inner' }, ta, actions));
+    const ta = h('textarea', { id: 'interview-answer', placeholder: 'Ctrl+Enter — отправить', rows: 3 });
+    const sendBtn = h('button', { class: 'btn btn-primary', type: 'submit' }, 'Отправить');
+    const skipBtn = h('button', { class: 'btn btn-ghost', type: 'button' }, 'Пропустить');
+    const finishBtn = h('button', { class: 'btn btn-plain', type: 'button' }, 'Завершить интервью');
+    const checkBtn = h('button', { class: 'btn btn-ghost', type: 'button', hidden: true }, 'Проверить состояние');
+    const micBtn = S.config.stt
+      ? h('button', { class: 'btn btn-ghost mic', type: 'button', 'aria-label': 'Ответить голосом' }, '🎤') : null;
+    const actions = h('div', { class: 'composer-actions' }, sendBtn, skipBtn, micBtn, checkBtn, finishBtn);
+    const status = h('p', { class: 'composer-status', role: 'status' });
+    const error = h('p', { class: 'composer-error', role: 'alert' });
+    const composer = h('form', { class: 'composer', 'aria-label': 'Ответ на вопрос' }, h('div', { class: 'composer-inner' },
+      h('label', { class: 'composer-label', for: ta.id }, 'Твой ответ'), ta, status, error, actions));
+    const confirmationText = h('p', { id: 'finish-details' });
+    const dialog = h('dialog', { class: 'finish-dialog', 'aria-labelledby': 'finish-title', 'aria-describedby': confirmationText.id },
+      h('h2', { id: 'finish-title' }, 'Завершить интервью?'), confirmationText,
+      h('form', { method: 'dialog', class: 'row' },
+        h('button', { class: 'btn btn-ghost', value: 'cancel', autofocus: true }, 'Продолжить интервью'),
+        h('button', { class: 'btn btn-primary', value: 'finish' }, 'Завершить и открыть отчёт')));
 
-    let current = q, startedAt = Date.now(), busy = false;
+    let current = q, startedAt = Date.now(), busy = false, ended = false, needsCheck = false;
 
-    // Прокрутка к новому сообщению так, чтобы оно целиком было над панелью ввода.
-    function scrollDown(el) {
-      const target = el || thread.lastElementChild;
-      if (!target) return;
-      target.style.scrollMarginBottom = `${composer.offsetHeight + 20}px`;
-      requestAnimationFrame(() => target.scrollIntoView({ behavior: 'smooth', block: 'end' }));
+    function scrollToMessage(target, block = 'end') {
+      const motion = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
+      requestAnimationFrame(() => {
+        if (target.isConnected) target.scrollIntoView({ behavior: motion, block });
+      });
     }
-    function setBusy(v) { busy = v; for (const b of [sendBtn, skipBtn, finishBtn, micBtn]) if (b) b.disabled = v; ta.disabled = v; }
+
+    function setBusy(message = '') {
+      busy = Boolean(message);
+      status.textContent = message;
+      ta.readOnly = busy || ended || needsCheck;
+      sendBtn.disabled = skipBtn.disabled = ta.readOnly;
+      if (micBtn) micBtn.disabled = ta.readOnly;
+      finishBtn.disabled = busy || needsCheck;
+      checkBtn.hidden = !needsCheck;
+      checkBtn.disabled = busy;
+    }
+
+    function setEnded() {
+      ended = true;
+      stopTimer();
+      finishBtn.textContent = 'Повторить формирование отчёта';
+    }
+
+    function updateProgress(processed) {
+      coverage.textContent = `Обработано: ${processed} из ${current.max}`;
+      progress.value = processed;
+      progress.setAttribute('aria-valuetext', coverage.textContent);
+    }
 
     function showQuestion(question) {
       current = question;
       startedAt = Date.now();
-      counter.textContent = `Вопрос ${question.number} из ${question.max}`;
-      bar.style.width = `${Math.min(100, Math.round(((question.number - 1) / question.max) * 100))}%`;
+      counter.textContent = `Вопрос ${question.number}`;
+      updateProgress(question.number - 1);
+      const questionTitle = h('h2', { class: 'q-text', tabindex: -1 }, question.text);
       const qMsg = h('div', { class: 'msg' },
         h('div', { class: 'avatar' }, h('img', { src: '/static/mascot.png', alt: '' })),
         h('div', { class: 'bubble-msg' },
-          h('div', { class: 'q-head' }, `Вопрос ${question.number}`, ' · ', question.type_label),
-          h('div', { class: 'q-text' }, question.text)));
+          h('div', { class: 'q-head' }, question.type_label), questionTitle));
       thread.append(qMsg);
       if (S.config.tts) speak(question.text);
       stopTimer();
+      timer.textContent = question.time_limit ? `0:00 / ${fmtClock(question.time_limit)}` : '0:00';
       timer.classList.remove('over');
       timerHandle = setInterval(() => {
         const sec = (Date.now() - startedAt) / 1000;
         if (question.time_limit) {
-          timer.textContent = `${fmtClock(sec)} / ${fmtClock(question.time_limit)}`;
-          timer.classList.toggle('over', sec > question.time_limit);
+          const over = sec > question.time_limit;
+          timer.textContent = `${fmtClock(sec)} / ${fmtClock(question.time_limit)}${over ? ' · лимит превышен' : ''}`;
+          timer.classList.toggle('over', over);
         } else {
           timer.textContent = fmtClock(sec);
         }
       }, 500);
-      scrollDown(qMsg);
+      scrollToMessage(qMsg, 'start');
+      return questionTitle;
     }
 
     function addUser(text) {
@@ -595,18 +687,20 @@
     }
 
     async function finishAndGo() {
-      stopTimer();
-      composer.remove();
-      thread.append(h('div', { class: 'msg' }, h('div', { class: 'bubble-msg' },
-        h('span', { class: 'spinner' }), ' Интервью завершено. Формирую отчёт, подбираю материалы…')));
-      scrollDown();
+      error.textContent = '';
+      setBusy('Формирую отчёт…');
       try {
         await api(`/api/interviews/${id}/finish`, { method: 'POST' });
-        location.hash = `#/report/${id}`;
-      } catch (e) { toast(e.message, true); }
+        if (isActive()) location.hash = `#/report/${id}`;
+      } catch (e) {
+        if (!isActive()) return;
+        setBusy();
+        error.textContent = `${e.message} Попробуй завершить интервью ещё раз.`;
+        finishBtn.focus();
+      }
     }
 
-    function handleResult(res) {
+    async function handleResult(res) {
       if (res.kind === 'clarification') {
         addBot(h('p', { style: 'margin:0 0 6px' }, res.feedback), res.explanation ? h('p', { style: 'margin:0' }, res.explanation) : null);
       } else if (res.kind === 'dont_know') {
@@ -615,47 +709,111 @@
         addBot(res.feedback);
       } else if (res.kind === 'scored') {
         thread.append(feedbackCard(res));
-        if (res.finished) { finishAndGo(); return; }
+        if (res.finished) {
+          updateProgress(current.number);
+          setEnded();
+          await finishAndGo();
+          return;
+        }
         showQuestion(res.question);
+        return;
       }
-      scrollDown();
+      scrollToMessage(thread.lastElementChild);
     }
 
     async function send(text, skip) {
-      if (busy) return;
-      if (!skip && !text.trim()) { toast('Напиши ответ или нажми «Пропустить»', true); return; }
+      if (busy || ended || needsCheck) return;
+      if (!skip && !text.trim()) {
+        error.textContent = 'Напиши ответ или нажми «Пропустить».';
+        ta.focus();
+        return;
+      }
+      error.textContent = '';
+      setBusy(skip ? 'Пропускаю вопрос…' : 'Проверяю ответ…');
+      let res;
+      try {
+        res = await api(`/api/interviews/${id}/${skip ? 'skip' : 'answer'}`, skip ? { method: 'POST' } : { method: 'POST', json: { text } });
+        if (!res || !['clarification', 'dont_know', 'meta', 'scored'].includes(res.kind)
+          || (res.kind === 'scored' && !res.finished && !res.question)) {
+          throw new Error('Не удалось прочитать ответ сервера.');
+        }
+      } catch (e) {
+        if (!isActive()) return;
+        needsCheck = !e.status || e.status >= 500;
+        setBusy();
+        error.textContent = needsCheck
+          ? `${e.message} Проверь состояние интервью перед повтором.`
+          : e.message;
+        (needsCheck ? checkBtn : ta).focus();
+        return;
+      }
+      if (!isActive()) return;
       addUser(skip ? '⏭ Пропустить вопрос' : text.trim());
       ta.value = '';
-      setBusy(true);
-      const typing = h('div', { class: 'msg' }, h('div', { class: 'bubble-msg' }, h('span', { class: 'typing' }, h('i'), h('i'), h('i'))));
-      thread.append(typing);
-      scrollDown();
-      try {
-        const res = await api(`/api/interviews/${id}/${skip ? 'skip' : 'answer'}`, skip ? { method: 'POST' } : { method: 'POST', json: { text } });
-        typing.remove();
-        handleResult(res);
-      } catch (e) {
-        typing.remove();
-        toast(e.message, true);
-      } finally { setBusy(false); if (!ta.disabled) ta.focus(); }
+      if (res.kind !== 'scored' || !res.finished) setBusy();
+      await handleResult(res);
+      if (isActive() && !ended) ta.focus();
     }
 
-    sendBtn.addEventListener('click', () => send(ta.value, false));
+    async function checkState() {
+      if (busy || !needsCheck) return;
+      error.textContent = '';
+      setBusy('Проверяю состояние интервью…');
+      try {
+        const res = await api(`/api/interviews/${id}/question`);
+        if (!isActive()) return;
+        needsCheck = false;
+        if (res.finished) {
+          setEnded();
+          finishBtn.textContent = 'Открыть отчёт';
+        } else if (res.question.number !== current.number) {
+          if (ta.value) {
+            thread.append(h('details', { class: 'acc' },
+              h('summary', {}, 'Черновик предыдущего ответа'),
+              h('div', { class: 'body draft-text' }, ta.value)));
+            ta.value = '';
+          }
+          showQuestion(res.question);
+        }
+        setBusy();
+        status.textContent = ended ? 'Интервью обработано. Можно открыть отчёт.' : 'Текущий вопрос восстановлен.';
+        (ended ? finishBtn : ta).focus();
+      } catch (e) {
+        if (!isActive()) return;
+        setBusy();
+        error.textContent = e.message;
+        checkBtn.focus();
+      }
+    }
+
+    composer.addEventListener('submit', (e) => { e.preventDefault(); send(ta.value, false); });
     skipBtn.addEventListener('click', () => send('', true));
-    finishBtn.addEventListener('click', async () => {
-      if (!confirm('Завершить интервью и получить отчёт по уже данным ответам?')) return;
-      setBusy(true);
+    checkBtn.addEventListener('click', checkState);
+    finishBtn.addEventListener('click', () => {
+      if (busy || needsCheck) return;
+      if (ended) { finishAndGo(); return; }
+      const draftNotice = ta.value.trim() ? ' Черновик текущего ответа не войдёт в отчёт.' : '';
+      confirmationText.textContent = `Обработано: ${progress.value} из ${current.max}. Отчёт охватит уже обработанные вопросы.${draftNotice}`;
+      dialog.returnValue = '';
+      dialog.showModal();
+    });
+    dialog.addEventListener('close', () => {
+      if (dialog.open || ended || busy || dialog.returnValue !== 'finish') return;
+      setEnded();
       finishAndGo();
     });
-    ta.addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') send(ta.value, false); });
+    ta.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        e.preventDefault();
+        send(ta.value, false);
+      }
+    });
     if (micBtn) micBtn.addEventListener('click', () => toggleRecording(micBtn, ta));
 
-    page(h('div', { class: 'container interview narrow' }, topBar, thread), composer);
-    const syncPad = () => document.documentElement.style.setProperty('--composer-h', `${composer.offsetHeight}px`);
-    syncPad();
-    if (window.ResizeObserver) new ResizeObserver(syncPad).observe(composer);
-    showQuestion(q);
-    ta.focus();
+    page(h('main', { class: 'interview-shell', 'aria-label': 'Интервью' }, topBar,
+      h('div', { class: 'interview-scroll', role: 'region', tabindex: 0, 'aria-label': 'Сообщения интервью' },
+        h('div', { class: 'narrow interview' }, thread)), composer, dialog));
+    showQuestion(q).focus({ preventScroll: true });
   }
 
   // Озвучка вопросов (если включена на сервере)
@@ -687,6 +845,7 @@
     proc.connect(ctx.destination);
     btn.classList.add('rec');
     btn.textContent = '⏹';
+    btn.setAttribute('aria-label', 'Остановить запись ответа');
     const limit = setTimeout(() => recorder && recorder.stop(), 55000);
     recorder = {
       stop: async () => {
@@ -698,6 +857,7 @@
         ctx.close();
         btn.classList.remove('rec');
         btn.textContent = '🎤';
+        btn.setAttribute('aria-label', 'Ответить голосом');
         const total = chunks.reduce((n, c) => n + c.length, 0);
         if (!total) return;
         const flat = new Float32Array(total);
@@ -722,31 +882,40 @@
 
   // ── отчёт ─────────────────────────────────────────────────────────────────
   async function reportPage(id, saved) {
+    const routeHash = location.hash;
     loading('Собираю отчёт…');
     let r;
     try { r = await api(saved ? `/api/sessions/${id}` : `/api/interviews/${id}/report`); }
     catch (e) {
+      if (location.hash !== routeHash) return;
       if (e.status === 401) { sessionStorage.setItem('after-login', `#/saved/${id}`); location.hash = '#/login'; return; }
-      toast(e.message, true); location.hash = S.user ? '#/cabinet' : '#/'; return;
+      retryPage('Не удалось открыть отчёт', e.message, () => reportPage(id, saved));
+      return;
     }
+    if (location.hash !== routeHash) return;
 
-    const cls = pctClass(r.percentage);
-    const verdictText = { Strong: 'Сильный результат', Competent: 'Уверенная база', 'Needs Work': 'Есть над чем поработать' }[r.verdict] || r.verdict;
+    const counted = r.counted || 0;
+    const skipped = r.skipped || 0;
+    const verdictText = counted
+      ? ({ Strong: 'Сильный результат', Competent: 'Уверенная база', 'Needs Work': 'Есть над чем поработать' }[r.verdict] || r.verdict)
+      : 'Недостаточно оценённых ответов';
     const readiness = r.readiness;
 
-    const hero = h('div', { class: 'hero-score' },
-      ring(r.percentage),
+    const hero = h('div', { class: 'hero-score' + (counted ? '' : ' no-score') },
+      counted ? ring(r.percentage) : null,
       h('div', {},
         h('h2', { style: 'margin-bottom:4px' }, verdictText),
         h('p', { class: 'muted', style: 'margin:0 0 8px' }, `${r.role} · ${r.level} · ${r.type_label}${r.company ? ' · ' + r.company : ''}`),
-        h('div', {}, h('span', { class: 'tag' }, `${r.total_score}/${r.max_possible} баллов`),
-          r.skipped ? h('span', { class: 'tag warn' }, `пропущено: ${r.skipped}`) : null,
+        h('p', { class: 'report-result' }, `Оценено: ${counted}. Пропущено: ${skipped}.`),
+        h('p', { class: 'report-scope' }, 'Отчёт охватывает только обработанные вопросы.'),
+        h('div', {}, counted ? h('span', { class: 'tag' }, `${r.total_score}/${r.max_possible} баллов`) : null,
           r.total_time_seconds ? h('span', { class: 'tag' }, `⏱ ${fmtDuration(r.total_time_seconds)}`) : null,
           r.stress ? h('span', { class: 'tag bad' }, '🔥 стресс-режим') : null)));
 
-    const blocks = [hero];
+    const heading = h('h1', { class: 'sr-only', tabindex: -1 }, 'Отчёт об интервью');
+    const blocks = [heading, hero];
 
-    if (readiness) {
+    if (readiness && counted) {
       blocks.push(h('div', { class: 'panel' },
         h('h3', {}, `🎯 Индекс готовности к вакансии: ${readiness.index}/100 — ${readiness.label}`),
         readiness.components.map((c) => h('div', { class: 'dim-row' },
@@ -793,7 +962,7 @@
           h('div', { class: 'meter ' + pctClass(o.readiness) }, h('i', { style: `width:${o.readiness}%` })), h('span', {}, o.readiness)))));
     }
 
-    if (r.recommendation) blocks.push(h('div', { class: 'info-box', style: 'font-size:1.02rem' }, '💡 ', r.recommendation));
+    if (r.recommendation && counted) blocks.push(h('div', { class: 'info-box', style: 'font-size:1.02rem' }, '💡 ', r.recommendation));
 
     // Действия
     const extra = h('div', { class: 'stack' });
@@ -842,10 +1011,10 @@
     }
 
     // По вопросам
-    blocks.push(h('div', {}, h('h3', {}, '📋 По вопросам'),
+    if (r.items.length) blocks.push(h('div', {}, h('h3', {}, '📋 По вопросам'),
       r.items.map((it) => h('details', { class: 'acc' },
         h('summary', {},
-          h('span', { class: 'score-pill' }, it.score === 0 ? '—' : `${it.score}/10`),
+          h('span', { class: 'score-pill' }, it.score === 0 ? it.verdict || '0/10' : `${it.score}/10`),
           h('span', {}, `${it.number}. ${it.question}`)),
         h('div', { class: 'body' },
           it.answer ? h('p', {}, h('b', {}, 'Твой ответ: '), it.answer) : null,
@@ -855,7 +1024,8 @@
           starView(it.star),
           it.ideal_answer ? h('div', { class: 'ideal' }, h('b', {}, '💡 Эталон\n'), it.ideal_answer) : null)))));
 
-    page(h('div', { class: 'container report stack' }, blocks));
+    page(h('main', { class: 'container report stack' }, blocks));
+    heading.focus({ preventScroll: true });
   }
 
   function planView(p) {
