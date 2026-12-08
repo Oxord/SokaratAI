@@ -48,14 +48,10 @@ class ResumeProfile:
     experience: list[str] = field(default_factory=list)
     projects: list[str] = field(default_factory=list)
     achievements: list[str] = field(default_factory=list)
+    source_text: str = field(default="", repr=False, compare=False)
 
     def is_empty(self) -> bool:
         return not (self.skills or self.experience or self.projects or self.headline)
-
-    @property
-    def evidence_text(self) -> str:
-        """Текст, в котором навык может упоминаться как «подтверждённый опытом»."""
-        return "\n".join(self.experience + self.projects + self.achievements + [self.headline])
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -110,7 +106,7 @@ def extract_resume_text(path: str | Path) -> str:
 
     try:
         if suffix in (".txt", ".md"):
-            return file_path.read_text(encoding="utf-8", errors="ignore")
+            return file_path.read_text(encoding="utf-8-sig")
         if suffix == ".pdf":
             try:
                 from pypdf import PdfReader
@@ -131,15 +127,27 @@ def extract_resume_text(path: str | Path) -> str:
     except ResumeParseError:
         raise
     except Exception as exc:
-        raise ResumeParseError(f"не удалось прочитать файл ({exc})") from exc
+        raise ResumeParseError("не удалось прочитать файл — проверь формат и попробуй снова") from exc
 
 
-def _clean_list(raw: Any, max_items: int, max_len: int) -> list[str]:
+def _source_match(value: Any, source: str | set[str], max_len: int) -> str:
+    if not isinstance(value, str):
+        return ""
+    text = " ".join(value.split())
+    if not text or len(text) > max_len:
+        return ""
+    if isinstance(source, set):
+        return text if text.casefold() in source else ""
+    pattern = r"(?<![\w+#])" + re.escape(text.casefold()) + r"(?![\w+#])"
+    return text if re.search(pattern, source) else ""
+
+
+def _grounded_list(raw: Any, source: str | set[str], max_items: int, max_len: int) -> list[str]:
     if not isinstance(raw, list):
         return []
     out: list[str] = []
     for item in raw:
-        text = str(item).strip()[:max_len]
+        text = _source_match(item, source, max_len)
         if text and text not in out:
             out.append(text)
     return out[:max_items]
@@ -157,28 +165,54 @@ def parse_resume(text: str) -> ResumeProfile:
         response = model.invoke([HumanMessage(content=prompt)])
         data = _parse_json_object(extract_text(response.content))
     except Exception as exc:
-        raise ResumeParseError(f"LLM не смог обработать резюме ({exc})") from exc
+        raise ResumeParseError("сервис разбора резюме недоступен — попробуй ещё раз") from exc
     if not data:
         raise ResumeParseError("модель вернула невалидный JSON при разборе резюме")
 
     level_guess = str(data.get("level_guess") or "").strip().title()
-    years: float | None
-    try:
-        years = float(data["years_experience"]) if data.get("years_experience") is not None else None
-    except (TypeError, ValueError):
-        years = None
-    if years is not None and not (0 <= years <= 60):
-        years = None
+    normalized = " ".join(cleaned.split()).casefold()
+    source_clauses = {
+        " ".join(fragment.lstrip(" \t-•*#").split()).casefold()
+        for line in cleaned.splitlines()
+        for fragment in [line, *re.split(r"(?<=[.!?])\s+|\s*;\s*", line)]
+    }
+    years = _explicit_experience_years(cleaned, data.get("years_experience"))
 
     profile = ResumeProfile(
-        headline=str(data.get("headline") or "").strip()[:160],
+        headline=_source_match(data.get("headline"), source_clauses, 160),
         level_guess=level_guess if level_guess in _ALLOWED_LEVELS else None,
         years_experience=years,
-        skills=_clean_list(data.get("skills"), 25, 40),
-        experience=_clean_list(data.get("experience"), 8, 220),
-        projects=_clean_list(data.get("projects"), 6, 220),
-        achievements=_clean_list(data.get("achievements"), 6, 200),
+        skills=_grounded_list(data.get("skills"), normalized, 25, 40),
+        experience=_grounded_list(data.get("experience"), source_clauses, 8, 220),
+        projects=_grounded_list(data.get("projects"), source_clauses, 6, 220),
+        achievements=_grounded_list(data.get("achievements"), source_clauses, 6, 200),
+        source_text=cleaned,
     )
-    if profile.is_empty():
+    if profile.is_empty() and not any(
+        data.get(field) for field in ("headline", "skills", "experience", "projects", "achievements")
+    ):
         raise ResumeParseError("не удалось распознать содержимое резюме")
     return profile
+
+
+_YEARS = r"(?<![\d.,])(?P<years>\d{1,2}(?:[.,]\d+)?)"
+_DURATION = rf"{_YEARS}\s+(?:год(?:а)?|лет|years?)\b"
+_EXPERIENCE_YEARS = (
+    re.compile(
+        rf"^\s*(?:опыт\s+работы|коммерческий\s+опыт|work\s+experience)\s*[:—-]?\s*{_DURATION}",
+        re.I,
+    ),
+    re.compile(rf"{_DURATION}\s+(?:коммерческого\s+опыта|опыта\s+работы|of\s+work\s+experience)\b", re.I),
+)
+
+
+def _explicit_experience_years(source: str, candidate: Any) -> float | None:
+    if type(candidate) not in (int, float) or not 0 <= candidate <= 60:
+        return None
+    for line in source.splitlines():
+        line = line.lstrip(" \t-•*#")
+        for pattern in _EXPERIENCE_YEARS:
+            match = pattern.match(line)
+            if match is not None and float(match.group("years").replace(",", ".")) == candidate:
+                return float(candidate)
+    return None

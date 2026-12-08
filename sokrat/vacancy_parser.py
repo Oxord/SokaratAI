@@ -52,6 +52,7 @@ class VacancyContext:
     responsibilities: list[str] = field(default_factory=list)
     company_description: str = ""
     source: str = ""  # "hh_api" | "html" | "raw_text"
+    source_text: str = field(default="", repr=False, compare=False)
 
     def is_empty(self) -> bool:
         return not self.title and not self.skills and not self.company_description
@@ -270,6 +271,7 @@ def extract_vacancy_context(url_or_text: str) -> VacancyContext:
         ][:6],
         company_description=str(data.get("company_description") or "").strip()[:400],
         source=source,
+        source_text=raw_text,
     )
     if ctx.is_empty():
         raise VacancyParseError("не удалось распознать содержимое вакансии в этом тексте")

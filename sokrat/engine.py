@@ -17,7 +17,7 @@ from typing import Any
 
 from .analyzer import DIMENSION_LABELS, analyze_answer_llm, filter_skills_touched
 from .company_profile import CompanyProfile, build_company_profile
-from .gap_analysis import GapAnalysis, analyze_gaps
+from .gap_analysis import GapAnalysis, analyze_gaps, canonical_skill, resume_without_excluded
 from .history import build_dynamics, other_vacancies, recent_weak_topics
 from .interview_rules import (
     INTERVIEW_MODES,
@@ -53,7 +53,7 @@ from .practice import (
 )
 from .readiness import compute_readiness
 from .resource_generator import generate_resources
-from .resume_parser import ResumeProfile, extract_resume_text, parse_resume
+from .resume_parser import ResumeParseError, ResumeProfile, extract_resume_text, parse_resume
 from .role_classifier import classify_role
 from .star_analysis import aggregate_star, analyze_star, is_behavioral
 from .study_plan import build_study_plan, collect_focus_areas
@@ -94,6 +94,7 @@ class Interview:
     vacancy: VacancyContext | None = None
     company: CompanyProfile | None = None
     resume: ResumeProfile | None = None
+    resume_excluded_skills: set[str] = field(default_factory=set)
     gaps: GapAnalysis | None = None
 
     questions: list[dict] = field(default_factory=list)
@@ -173,8 +174,7 @@ class Engine:
             iv.level = ctx.level_guess
         if ctx.interview_type_guess:
             iv.interview_type = ctx.interview_type_guess
-        if ctx.skills:
-            iv.required_skills = list(ctx.skills)
+        iv.required_skills = list(ctx.skills)
 
         iv.company = None
         if ctx.company:
@@ -191,19 +191,38 @@ class Engine:
         self._require_step(iv, "setup")
         try:
             text = extract_resume_text(file_path)
-            iv.resume = parse_resume(text)
-        except Exception as exc:  # ResumeParseError
+            resume = parse_resume(text)
+        except ResumeParseError as exc:
             raise EngineError(f"Не получилось разобрать резюме: {exc}") from exc
-        if not iv.level and iv.resume.level_guess:
-            iv.level = iv.resume.level_guess
-        self._recompute_gaps(iv)
-        return self.setup_view(iv)
+        with iv.lock:
+            self._require_step(iv, "setup")
+            iv.resume = resume
+            iv.resume_excluded_skills.clear()
+            if not iv.level and resume.level_guess:
+                iv.level = resume.level_guess
+            self._recompute_gaps(iv)
+            return self.setup_view(iv)
 
     def clear_resume(self, iv: Interview) -> dict[str, Any]:
-        self._require_step(iv, "setup")
-        iv.resume = None
-        iv.gaps = None
-        return self.setup_view(iv)
+        with iv.lock:
+            self._require_step(iv, "setup")
+            iv.resume = None
+            iv.resume_excluded_skills.clear()
+            iv.gaps = None
+            return self.setup_view(iv)
+
+    def correct_resume_skill(self, iv: Interview, skill: str, excluded: bool) -> dict[str, Any]:
+        with iv.lock:
+            self._require_step(iv, "setup")
+            key = canonical_skill(skill)
+            if not iv.gaps or not any(canonical_skill(row["skill"]) == key for row in iv.gaps.evidence):
+                raise EngineError("Навык не найден в сопоставлении резюме и вакансии.")
+            if excluded:
+                iv.resume_excluded_skills.add(key)
+            else:
+                iv.resume_excluded_skills.discard(key)
+            self._recompute_gaps(iv)
+            return self.setup_view(iv)
 
     def set_params(self, iv: Interview, params: dict[str, Any]) -> dict[str, Any]:
         self._require_step(iv, "setup")
@@ -242,12 +261,22 @@ class Engine:
         return self.setup_view(iv)
 
     def _recompute_gaps(self, iv: Interview) -> None:
-        skills = (iv.vacancy.skills if iv.vacancy else []) or []
-        iv.gaps = analyze_gaps(skills, iv.resume) if (iv.resume and skills) else None
+        if not iv.resume or not iv.vacancy or not iv.required_skills:
+            iv.gaps = None
+            return
+        iv.gaps = analyze_gaps(
+            iv.required_skills, iv.resume,
+            vacancy_text=iv.vacancy.source_text,
+            excluded=iv.resume_excluded_skills,
+        )
 
     # ── интервью ────────────────────────────────────────────────────────────
 
     def start(self, iv: Interview) -> dict[str, Any]:
+        with iv.lock:
+            return self._start_locked(iv)
+
+    def _start_locked(self, iv: Interview) -> dict[str, Any]:
         self._require_step(iv, "setup")
         if not iv.role:
             raise EngineError("Сначала выбери должность или вставь вакансию.")
@@ -284,6 +313,14 @@ class Engine:
         iv.started_at_iso = datetime.now(timezone.utc).isoformat()
         iv.step = "interview"
         iv.question_started_at = time.time()
+        if iv.resume:
+            iv.resume.source_text = ""
+        if iv.vacancy:
+            iv.vacancy.source_text = ""
+        if iv.gaps:
+            for row in iv.gaps.evidence:
+                row["vacancy_quote"] = None
+                row["resume_quote"] = None
         return {"question": self._question_view(iv), "setup": self.setup_view(iv)}
 
     def current_question(self, iv: Interview) -> dict[str, Any]:
@@ -460,7 +497,8 @@ class Engine:
         parts = (
             iv.vacancy.as_prompt_context() if iv.vacancy else "",
             iv.company.as_prompt_context() if iv.company else "",
-            iv.resume.as_prompt_context() if iv.resume else "",
+            resume_without_excluded(iv.resume, iv.resume_excluded_skills).as_prompt_context()
+            if iv.resume else "",
             iv.gaps.as_prompt_context() if iv.gaps else "",
             repeat,
             language_question_directive(iv.lang),
@@ -561,7 +599,9 @@ class Engine:
         if iv.company:
             state["company_profile"] = iv.company.to_dict()
         if iv.resume:
-            state["resume_profile"] = iv.resume.to_dict()
+            state["resume_profile"] = resume_without_excluded(
+                iv.resume, iv.resume_excluded_skills
+            ).to_dict()
         if iv.gaps:
             state["gap_analysis"] = iv.gaps.to_dict()
         result = save_session_node(state)  # type: ignore[arg-type]
@@ -681,6 +721,7 @@ class Engine:
 
     def setup_view(self, iv: Interview) -> dict[str, Any]:
         v = iv.vacancy
+        resume = resume_without_excluded(iv.resume, iv.resume_excluded_skills) if iv.resume else None
         return {
             "id": iv.id,
             "step": iv.step,
@@ -707,15 +748,15 @@ class Engine:
             "company": iv.company.to_dict() if iv.company else None,
             "resume": (
                 {
-                    "headline": iv.resume.headline,
-                    "level_guess": iv.resume.level_guess,
-                    "years": iv.resume.years_experience,
-                    "skills": iv.resume.skills,
+                    "headline": resume.headline,
+                    "level_guess": resume.level_guess,
+                    "years": resume.years_experience,
+                    "skills": resume.skills,
                 }
-                if iv.resume
+                if resume
                 else None
             ),
-            "gaps": iv.gaps.to_dict() if iv.gaps else None,
+            "gaps": iv.gaps.to_dict(include_evidence=iv.step == "setup") if iv.gaps else None,
         }
 
     @staticmethod

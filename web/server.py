@@ -229,6 +229,11 @@ class VacancyBody(BaseModel):
     text: str = Field(max_length=20000)
 
 
+class ResumeCorrectionBody(BaseModel):
+    skill: str = Field(min_length=1, max_length=80)
+    excluded: bool
+
+
 class ParamsBody(BaseModel):
     level: str | None = None
     interview_type: str | None = None
@@ -323,6 +328,11 @@ async def upload_resume(
 @app.delete("/api/interviews/{interview_id}/resume")
 def delete_resume(interview_id: str, user: str = Depends(current_user)):
     return engine.clear_resume(engine.get(interview_id, user))
+
+
+@app.post("/api/interviews/{interview_id}/resume/corrections")
+def correct_resume(interview_id: str, body: ResumeCorrectionBody, user: str = Depends(current_user)):
+    return engine.correct_resume_skill(engine.get(interview_id, user), body.skill, body.excluded)
 
 
 @app.post("/api/interviews/{interview_id}/params")

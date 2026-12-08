@@ -395,8 +395,37 @@
         h('button', { class: 'btn btn-primary', disabled: !iv.role, onclick: () => { W.step = 2; renderWizard(); } }, 'Далее →')));
   }
 
-  function gapsView(g) {
+  function gapsView(g, correctSkill = null) {
     if (!g) return null;
+    if (g.evidence?.length) {
+      const labels = {
+        matched: 'Описано применение',
+        weak_evidence: 'Есть упоминание',
+        missing: 'Нет подтверждения',
+      };
+      return h('div', { class: 'stack' },
+        h('div', { class: 'info-box' }, 'Покрытие требований по резюме ', h('b', {}, `${g.coverage_pct}%`)),
+        g.evidence.map((row, index) => h('details', { class: 'resume-evidence', open: index === 0 },
+          h('summary', {}, h('b', {}, row.skill), ' · ', labels[row.status]),
+          h('dl', {},
+            h('dt', {}, 'Вакансия'),
+            h('dd', {}, row.vacancy_quote || 'Дословный фрагмент не найден.'),
+            h('dt', {}, 'Резюме'),
+            h('dd', {}, row.resume_quote || 'Навык не найден в тексте.')),
+          row.reason ? h('p', { class: 'muted' }, row.reason) : null,
+          h('p', { class: 'muted' }, row.suggestion),
+          correctSkill && (row.excluded || row.status !== 'missing')
+            ? h('button', {
+              type: 'button', class: 'btn btn-plain btn-sm',
+              id: `resume-correction-${index}`, 'data-resume-correction': true,
+              'aria-label': row.excluded
+                ? `Вернуть совпадение по навыку ${row.skill}`
+                : `Исключить совпадение по навыку ${row.skill}`,
+              onclick: () => correctSkill(row.skill, !row.excluded, index),
+            }, row.excluded ? 'Вернуть совпадение' : 'Исключить совпадение')
+            : null)),
+        h('p', { class: 'muted', style: 'margin:0' }, 'Интервью сделает упор на пробелы и слабые упоминания.'));
+    }
     return h('div', { class: 'stack' },
       h('div', { class: 'info-box' }, 'Совпадение резюме с вакансией: ', h('b', {}, `${g.coverage_pct}%`)),
       g.matched.length ? h('div', {}, h('div', { class: 'muted' }, '✅ Подтверждено опытом'), g.matched.map((k) => h('span', { class: 'tag ok' }, k))) : null,
@@ -408,20 +437,58 @@
   function wizStepResume() {
     const iv = W.iv;
     const input = h('input', { type: 'file', accept: '.pdf,.docx,.txt,.md', class: 'hidden' });
+    const status = h('p', { class: 'muted', role: 'status', 'aria-live': 'polite', hidden: true });
+    let updating = false;
     const zone = h('div', { class: 'dropzone', tabindex: 0, role: 'button' },
       h('div', { style: 'font-size:2rem' }, '📄'),
       h('b', {}, 'Загрузи резюме'),
       h('div', { class: 'muted' }, 'PDF, DOCX или TXT, до 5 МБ. Контакты вырезаются до обработки, файл не сохраняется.'));
-    const upload = async (file) => {
-      if (!file) return;
+    const update = async (path, options, label, focusId = null) => {
+      if (updating) return;
+      updating = true;
+      const route = location.hash;
+      const isCurrent = () => location.hash === route && W.step === 2 && W.iv?.id === iv.id;
+      status.hidden = false;
+      status.textContent = label;
+      const buttons = [...document.querySelectorAll('[data-resume-correction], [data-resume-control]')];
+      buttons.forEach((button) => { button.disabled = true; });
+      try {
+        const response = await api(`/api/interviews/${iv.id}/resume${path}`, options);
+        if (!isCurrent()) return;
+        W.iv = response;
+        renderWizard();
+        const control = focusId && document.getElementById(focusId);
+        if (control) {
+          const details = control.closest('details');
+          if (details) details.open = true;
+          control.focus();
+        }
+      } catch (e) {
+        if (isCurrent()) {
+          status.textContent = e.message;
+        }
+      } finally {
+        updating = false;
+        input.value = '';
+        buttons.forEach((button) => { button.disabled = false; });
+      }
+    };
+    const upload = (file) => {
+      if (!file || updating) return;
       const fd = new FormData();
       fd.append('file', file);
-      zone.replaceChildren(h('span', { class: 'spinner' }), h('p', { class: 'muted' }, 'Разбираю резюме…'));
-      try { W.iv = await api(`/api/interviews/${iv.id}/resume`, { method: 'POST', form: fd }); renderWizard(); }
-      catch (e) { toast(e.message, true); renderWizard(); }
+      return update('', { method: 'POST', form: fd }, 'Разбираю резюме…', 'resume-replace');
     };
-    zone.addEventListener('click', () => input.click());
-    zone.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') input.click(); });
+    const correctSkill = (skill, excluded, index) => {
+      return update('/corrections', { method: 'POST', json: { skill, excluded } },
+        'Пересчитываю требования…', `resume-correction-${index}`);
+    };
+    zone.addEventListener('click', () => { if (!updating) input.click(); });
+    zone.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      e.preventDefault();
+      if (!updating) input.click();
+    });
     input.addEventListener('change', () => upload(input.files[0]));
     zone.addEventListener('dragover', (e) => { e.preventDefault(); zone.classList.add('drag'); });
     zone.addEventListener('dragleave', () => zone.classList.remove('drag'));
@@ -430,18 +497,26 @@
     const r = iv.resume;
     return h('div', { class: 'panel stack' },
       h('h2', {}, 'Резюме (необязательно)'),
-      h('p', { class: 'muted' }, 'С резюме вопросы строятся по твоему реальному опыту и пробелам относительно вакансии.'),
+      h('p', { class: 'muted' }, 'Резюме помогает подобрать вопросы по описанным задачам и требованиям вакансии.'),
+      status,
+      input,
       r ? h('div', { class: 'stack' },
         h('div', { class: 'info-box' }, '✅ Резюме учтено: ', h('b', {}, r.headline || 'загружено')),
         r.skills.length ? h('div', {}, r.skills.slice(0, 14).map((k) => h('span', { class: 'tag' }, k))) : null,
-        gapsView(iv.gaps),
-        h('button', { class: 'btn btn-plain btn-sm', onclick: async () => {
-          try { W.iv = await api(`/api/interviews/${iv.id}/resume`, { method: 'DELETE' }); renderWizard(); } catch (e) { toast(e.message, true); }
-        } }, 'Убрать резюме'))
-        : h('div', {}, zone, input),
+        gapsView(iv.gaps, correctSkill),
+        h('div', { class: 'row' },
+          h('button', {
+            type: 'button', class: 'btn btn-plain btn-sm',
+            id: 'resume-replace', 'data-resume-control': true, onclick: () => input.click(),
+          }, 'Заменить резюме'),
+          h('button', {
+            type: 'button', class: 'btn btn-plain btn-sm', 'data-resume-control': true,
+            onclick: () => update('', { method: 'DELETE' }, 'Убираю резюме…'),
+          }, 'Убрать резюме')))
+        : zone,
       h('div', { class: 'row', style: 'justify-content:space-between' },
-        h('button', { class: 'btn btn-plain', onclick: () => { W.step = 1; renderWizard(); } }, '← Назад'),
-        h('button', { class: 'btn btn-primary', onclick: () => { W.step = 3; renderWizard(); } }, r ? 'Далее →' : 'Пропустить →')));
+        h('button', { class: 'btn btn-plain', 'data-resume-control': true, onclick: () => { W.step = 1; renderWizard(); } }, '← Назад'),
+        h('button', { class: 'btn btn-primary', 'data-resume-control': true, onclick: () => { W.step = 3; renderWizard(); } }, r ? 'Далее →' : 'Пропустить →')));
   }
 
   function choiceGroup(title, items, current, onPick) {

@@ -191,6 +191,10 @@ input:focus, textarea:focus, select:focus { outline: none; border-color: var(--b
   padding: 26px; text-align: center; cursor: pointer; transition: all .15s;
 }
 .dropzone:hover, .dropzone.drag { border-color: var(--blue); background: #e3efff; }
+.resume-evidence { border-block-start: 1px solid var(--line); padding-block: 10px; overflow-wrap: anywhere; }
+.resume-evidence summary { cursor: pointer; }
+.resume-evidence dt { font-weight: 600; }
+.resume-evidence dd { margin: 0 0 8px; }
 .company-card { background: var(--bg-soft); border-radius: 14px; padding: 16px 18px; border: 1px solid var(--line); }
 .company-card h4 { margin-bottom: 6px; }
 
