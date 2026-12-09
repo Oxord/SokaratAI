@@ -17,7 +17,7 @@ from typing import Any
 import requests
 from langchain_core.messages import HumanMessage
 
-from .llm import extract_text, get_chat_model_for
+from .llm import LLMError, extract_text, get_chat_model_for
 from .net_safety import safe_get
 from .prompts import load_prompt
 
@@ -244,11 +244,13 @@ def extract_vacancy_context(url_or_text: str) -> VacancyContext:
     prompt = template.format(raw_text=raw_text)
 
     try:
-        model = get_chat_model_for("general", temperature=0.0)
+        model = get_chat_model_for("general", temperature=0.0, operation="vacancy_extraction")
         response = model.invoke([HumanMessage(content=prompt)])
         raw = extract_text(response.content)
-    except Exception as exc:
-        raise VacancyParseError(f"LLM не смог обработать текст вакансии ({exc})") from exc
+    except LLMError:
+        raise
+    except Exception:
+        raise VacancyParseError("Не удалось обработать ответ модели.") from None
 
     data = _parse_json_object(raw)
     if not data:

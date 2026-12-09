@@ -3,12 +3,13 @@ analyze_answer node. Extracted so both call sites use one Pydantic schema
 and one prompt path."""
 from __future__ import annotations
 
-from typing import Optional
+import json
+from typing import Any, Optional
 
 from langchain_core.messages import HumanMessage, SystemMessage
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, PrivateAttr
 
-from .llm import get_chat_model_for
+from .llm import extract_text, get_chat_model_for
 from .prompts import load_prompt
 
 ALLOWED_INTENTS: tuple[str, ...] = (
@@ -44,6 +45,11 @@ class AnswerEvaluation(BaseModel):
     oratory: Optional[int] = Field(default=None, ge=0, le=10)
     depth: Optional[int] = Field(default=None, ge=0, le=10)
     ideal_answer: Optional[str] = None
+    _llm_provenance: dict[str, Any] | None = PrivateAttr(default=None)
+
+    @property
+    def llm_provenance(self) -> dict[str, Any] | None:
+        return self._llm_provenance
 
 
 def format_elapsed(seconds: float) -> str:
@@ -85,6 +91,15 @@ def filter_skills_touched(touched: list[str], canonical: list[str]) -> list[str]
     return out
 
 
+def _validate_model_evaluation(text: str) -> AnswerEvaluation:
+    value = json.loads(text)
+    if not isinstance(value, dict) or value.get("intent") not in ALLOWED_INTENTS:
+        raise ValueError("Unknown evaluation intent")
+    if value["intent"] == "answer" and type(value.get("score")) is not int:
+        raise ValueError("An answer requires an integer score")
+    return coerce_evaluation(value)
+
+
 def analyze_answer_llm(
     role: str,
     level: str,
@@ -115,20 +130,23 @@ def analyze_answer_llm(
         persona_style=persona_style.strip() or "стандартный",
     )
 
-    model = get_chat_model_for(role_category, temperature=0.3)
-    structured = model.with_structured_output(AnswerEvaluation, method="json_mode")
-
-    try:
-        return coerce_evaluation(structured.invoke([HumanMessage(content=prompt)]))
-    except (ValidationError, ValueError):
-        retry_messages = [
-            SystemMessage(
-                content=(
-                    "ВЕРНИ СТРОГО валидный JSON-объект, "
-                    "полностью соответствующий схеме, "
-                    "без markdown, без префиксов, без пояснений."
-                )
-            ),
-            HumanMessage(content=prompt),
-        ]
-        return coerce_evaluation(structured.invoke(retry_messages))
+    model = get_chat_model_for(role_category, temperature=0.3, operation="answer_evaluation")
+    structured = model.bind(response_format={"type": "json_object"})
+    messages = [HumanMessage(content=prompt)]
+    repair_messages = [
+        SystemMessage(
+            content=(
+                "ВЕРНИ СТРОГО валидный JSON-объект, "
+                "полностью соответствующий схеме, "
+                "без markdown, без префиксов, без пояснений."
+            )
+        ),
+        *messages,
+    ]
+    result, receipt = structured.invoke_checked(
+        messages,
+        lambda response: _validate_model_evaluation(extract_text(response.content)),
+        repair_messages=repair_messages,
+    )
+    result._llm_provenance = receipt.provenance()
+    return result

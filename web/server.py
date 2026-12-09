@@ -36,7 +36,8 @@ from sokrat.interview_rules import (
     LEVEL_LABELS,
     LEVELS,
 )
-from sokrat.llm import llm_configured
+from sokrat.llm import LLMError, llm_configured
+from sokrat.llm_metrics import llm_metrics
 from sokrat.metrics import metrics
 from sokrat.privacy import delete_user_data
 from sokrat.personas import PERSONAS
@@ -96,6 +97,11 @@ async def engine_error_handler(_: Request, exc: EngineError):
 @app.exception_handler(HTTPException)
 async def http_error_handler(_: Request, exc: HTTPException):
     return JSONResponse({"error": exc.detail}, status_code=exc.status_code)
+
+
+@app.exception_handler(LLMError)
+async def llm_error_handler(_: Request, exc: LLMError):
+    return JSONResponse({"error": str(exc), "code": exc.code}, status_code=exc.status_code)
 
 
 @app.exception_handler(Exception)
@@ -556,7 +562,7 @@ def admin_stats(user: str = Depends(require_user)) -> dict[str, Any]:
     """Метрики пилота для владельца: запросы, ошибки, отзывы. Доступ — SOKRAT_ADMIN_USERS."""
     if user not in _ADMINS:
         raise HTTPException(status_code=404, detail="Не найдено.")
-    return {"metrics": metrics.snapshot(), "feedback": feedback_summary()}
+    return {"metrics": metrics.snapshot(), "feedback": feedback_summary(), "llm": llm_metrics.snapshot()}
 
 
 @app.get("/api/admin/analytics")

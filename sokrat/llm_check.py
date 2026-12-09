@@ -7,12 +7,11 @@ import sys
 from langchain_core.messages import HumanMessage
 
 from .config import settings
-from .llm import extract_text, get_chat_model_for, llm_configured
+from .llm import LLMError, extract_text, get_chat_model_for, llm_configured
 
 
 def main() -> int:
-    print(f"Провайдер: {settings.LLM_PROVIDER} · {settings.LLM_BASE_URL}")
-    print(f"Модели: tech={settings.MODEL_TECH} · general={settings.MODEL_GENERAL}")
+    print(f"Провайдер: {settings.LLM_PROVIDER}")
     if not llm_configured():
         print("✗ API-ключ не задан (DEEPSEEK_API_KEY / OPENROUTER_API_KEY в .env)")
         return 1
@@ -20,15 +19,15 @@ def main() -> int:
     ok = True
     for category in ("tech", "general"):
         try:
-            model = get_chat_model_for(category, temperature=0.0)
-            reply = extract_text(model.invoke([HumanMessage(content="Ответь одним словом: ок")]).content)
-            print(f"✓ {category}: обычный запрос → {reply.strip()[:40]!r}")
-        except Exception as exc:  # noqa: BLE001
+            model = get_chat_model_for(category, temperature=0.0, operation="provider_check")
+            model.invoke([HumanMessage(content="Ответь одним словом: ок")])
+            print(f"✓ {category}: обычный запрос прошёл")
+        except LLMError as exc:
             print(f"✗ {category}: обычный запрос не прошёл: {exc}")
             ok = False
             continue
         try:
-            model = get_chat_model_for(category, temperature=0.0).bind(
+            model = get_chat_model_for(category, temperature=0.0, operation="provider_check").bind(
                 response_format={"type": "json_object"}
             )
             raw = extract_text(
@@ -36,8 +35,8 @@ def main() -> int:
             )
             json.loads(raw)
             print(f"✓ {category}: JSON-режим работает")
-        except Exception as exc:  # noqa: BLE001
-            print(f"✗ {category}: JSON-режим не прошёл: {exc}")
+        except (LLMError, ValueError):
+            print(f"✗ {category}: JSON-режим не прошёл")
             ok = False
     return 0 if ok else 1
 

@@ -87,11 +87,11 @@ def generate_questions(
     )
 
     try:
-        model = get_chat_model_for(role_category, temperature=0.8)
+        model = get_chat_model_for(role_category, temperature=0.8, operation="question_generation")
         response = model.invoke([HumanMessage(content=prompt)])
         raw = extract_text(response.content)
     except Exception:
-        log.exception("question generator: LLM call failed")
+        log.warning("question generator: LLM call failed")
         return []
 
     items = _parse_json_array(raw)

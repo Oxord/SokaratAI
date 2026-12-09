@@ -87,11 +87,11 @@ def generate_resources(
     )
 
     try:
-        model = get_chat_model_for(role_category, temperature=0.4)
+        model = get_chat_model_for(role_category, temperature=0.4, operation="resources")
         response = model.invoke([HumanMessage(content=prompt)])
         raw = extract_text(response.content)
     except Exception:
-        log.exception("resource generator: LLM call failed")
+        log.warning("resource generator: LLM call failed")
         return []
 
     items = _parse_json_array(raw)

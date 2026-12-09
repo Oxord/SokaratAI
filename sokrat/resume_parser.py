@@ -14,7 +14,7 @@ from typing import Any
 
 from langchain_core.messages import HumanMessage
 
-from .llm import extract_text, get_chat_model_for
+from .llm import LLMError, extract_text, get_chat_model_for
 from .prompts import load_prompt
 from .vacancy_parser import _parse_json_object
 
@@ -153,11 +153,13 @@ def parse_resume(text: str) -> ResumeProfile:
 
     prompt = load_prompt("resume_extractor").format(resume_text=cleaned)
     try:
-        model = get_chat_model_for("general", temperature=0.0)
+        model = get_chat_model_for("general", temperature=0.0, operation="resume_extraction")
         response = model.invoke([HumanMessage(content=prompt)])
         data = _parse_json_object(extract_text(response.content))
-    except Exception as exc:
-        raise ResumeParseError(f"LLM не смог обработать резюме ({exc})") from exc
+    except LLMError:
+        raise
+    except Exception:
+        raise ResumeParseError("Не удалось обработать ответ модели.") from None
     if not data:
         raise ResumeParseError("модель вернула невалидный JSON при разборе резюме")
 

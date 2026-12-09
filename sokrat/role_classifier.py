@@ -62,7 +62,7 @@ def classify_role(role: str) -> str:
     if _matches_tech_keyword(normalized):
         return "tech"
     try:
-        model = get_chat_model_for("general", temperature=0.0)
+        model = get_chat_model_for("general", temperature=0.0, operation="role_classification")
         response = model.invoke(
             [
                 SystemMessage(content=_SYSTEM_PROMPT),
@@ -71,6 +71,6 @@ def classify_role(role: str) -> str:
         )
         raw = extract_text(response.content).strip().lower()
     except Exception:
-        log.exception("role classifier: LLM call failed for role=%r", role)
+        log.warning("role classifier: LLM call failed")
         return "general"
     return "tech" if raw.startswith("tech") else "general"

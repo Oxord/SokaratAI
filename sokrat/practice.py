@@ -11,7 +11,7 @@ from typing import Any
 
 from langchain_core.messages import HumanMessage
 
-from .llm import extract_text, get_chat_model_for
+from .llm import LLMError, extract_text, get_chat_model_for
 from .prompts import load_prompt
 from .vacancy_parser import _parse_json_object
 
@@ -51,13 +51,15 @@ class PracticeEvaluation:
         return sum(1 for c in self.criteria if c.get("met"))
 
 
-def _call_json(prompt: str, temperature: float) -> dict[str, Any]:
+def _call_json(prompt: str, temperature: float, operation: str) -> dict[str, Any]:
     try:
-        model = get_chat_model_for("tech", temperature=temperature)
+        model = get_chat_model_for("tech", temperature=temperature, operation=operation)
         response = model.invoke([HumanMessage(content=prompt)])
         data = _parse_json_object(extract_text(response.content))
-    except Exception as exc:
-        raise PracticeError(f"LLM не ответил ({exc})") from exc
+    except LLMError:
+        raise
+    except Exception:
+        raise PracticeError("Не удалось обработать ответ модели.") from None
     if not data:
         raise PracticeError("модель вернула невалидный JSON")
     return data
@@ -86,7 +88,7 @@ def generate_task(
         skills=", ".join(skills) if skills else "(не указаны)",
         context=context.strip() or "(нет)",
     )
-    data = _call_json(prompt, temperature=0.7)
+    data = _call_json(prompt, temperature=0.7, operation="practice_generation")
     statement = str(data.get("statement") or "").strip()
     rubric = _str_list(data.get("rubric"), _MAX_RUBRIC, 160)
     if len(statement) < 30 or not rubric:
@@ -113,7 +115,7 @@ def evaluate_solution(task: PracticeTask, solution: str, level: str) -> Practice
         rubric="\n".join(f"{i}. {c}" for i, c in enumerate(task.rubric, 1)),
         solution=text,
     )
-    data = _call_json(prompt, temperature=0.2)
+    data = _call_json(prompt, temperature=0.2, operation="practice_evaluation")
 
     met_by_index: dict[int, dict[str, Any]] = {}
     for item in data.get("criteria") or []:

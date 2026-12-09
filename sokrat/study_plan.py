@@ -7,7 +7,7 @@ from typing import Any
 
 from langchain_core.messages import HumanMessage
 
-from .llm import extract_text, get_chat_model_for
+from .llm import LLMError, extract_text, get_chat_model_for
 from .prompts import load_prompt
 from .vacancy_parser import _parse_json_object
 
@@ -78,11 +78,13 @@ def build_study_plan(
         company_context=company_context.strip() or "(нет)",
     )
     try:
-        model = get_chat_model_for("general", temperature=0.4)
+        model = get_chat_model_for("general", temperature=0.4, operation="study_plan")
         response = model.invoke([HumanMessage(content=prompt)])
         data = _parse_json_object(extract_text(response.content))
-    except Exception as exc:
-        raise StudyPlanError(f"LLM не смог составить план ({exc})") from exc
+    except LLMError:
+        raise
+    except Exception:
+        raise StudyPlanError("Не удалось обработать ответ модели.") from None
 
     raw_days = data.get("days")
     if not isinstance(raw_days, list) or not raw_days:

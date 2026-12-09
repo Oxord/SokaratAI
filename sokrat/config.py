@@ -52,8 +52,8 @@ def _resolve_provider() -> str:
     return "deepseek" if os.getenv("DEEPSEEK_API_KEY", "").strip() else "openrouter"
 
 
-def _load_settings() -> Settings:
-    provider = _resolve_provider()
+def _load_settings(provider: str | None = None) -> Settings:
+    provider = provider or _resolve_provider()
     questions = _safe_int(os.getenv("INTERVIEW_QUESTIONS_COUNT"), _DEFAULT_QUESTIONS_COUNT)
 
     if provider == "deepseek":
@@ -85,3 +85,11 @@ def _load_settings() -> Settings:
 
 
 settings: Settings = _load_settings()
+
+
+def fallback_settings() -> Settings | None:
+    provider = os.getenv("LLM_FALLBACK_PROVIDER", "").strip().lower()
+    if provider not in ("deepseek", "openrouter") or provider == settings.LLM_PROVIDER:
+        return None
+    fallback = _load_settings(provider)
+    return fallback if fallback.LLM_API_KEY else None

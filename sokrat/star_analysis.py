@@ -75,11 +75,11 @@ def analyze_star(question: str, answer: str, level: str, role: str) -> StarResul
         role=role, level=level, question=question, answer=answer
     )
     try:
-        model = get_chat_model_for("general", temperature=0.2)
+        model = get_chat_model_for("general", temperature=0.2, operation="star_analysis")
         response = model.invoke([HumanMessage(content=prompt)])
         data = _parse_json_object(extract_text(response.content))
     except Exception:
-        log.exception("STAR analysis failed (best-effort, ignored)")
+        log.warning("STAR analysis failed (best-effort, ignored)")
         return None
 
     parts: dict[str, dict[str, Any]] = {}

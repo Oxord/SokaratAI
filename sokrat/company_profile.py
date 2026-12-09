@@ -196,11 +196,11 @@ def build_company_profile(
             return CompanyProfile(name=name)
 
         prompt = load_prompt("company_profile").format(company=name, sources=source_text)
-        model = get_chat_model_for("general", temperature=0.0)
+        model = get_chat_model_for("general", temperature=0.0, operation="company_profile")
         response = model.invoke([HumanMessage(content=prompt)])
         data = _parse_json_object(extract_text(response.content))
     except Exception:
-        log.exception("company profile build failed (best-effort, ignored)")
+        log.warning("company profile build failed (best-effort, ignored)")
         return CompanyProfile(name=name)
 
     profile = CompanyProfile(

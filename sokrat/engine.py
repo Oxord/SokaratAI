@@ -13,6 +13,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from functools import wraps
 from typing import Any
 
 from .analyzer import DIMENSION_LABELS, analyze_answer_llm, filter_skills_touched
@@ -34,6 +35,7 @@ from .interview_rules import (
     should_stop_interview,
     verdict_for_score,
 )
+from .llm import LLMBudget, LLMError, llm_budget
 from .nodes.save_session import save_session_node
 from .personas import (
     DEFAULT_PERSONA,
@@ -112,6 +114,18 @@ class Interview:
     practice_task: PracticeTask | None = None
     lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
+    def __post_init__(self) -> None:
+        self.llm_budget = LLMBudget()
+
+
+def _budgeted(method):
+    @wraps(method)
+    def run(self, iv: Interview, *args, **kwargs):
+        with llm_budget(iv.llm_budget):
+            return method(self, iv, *args, **kwargs)
+
+    return run
+
 
 class Engine:
     def __init__(self) -> None:
@@ -145,6 +159,7 @@ class Engine:
 
     # ── подготовка ──────────────────────────────────────────────────────────
 
+    @_budgeted
     def set_role(self, iv: Interview, role: str, custom: bool) -> dict[str, Any]:
         self._require_step(iv, "setup")
         role = (role or "").strip()[:_MAX_ROLE_LEN]
@@ -155,6 +170,7 @@ class Engine:
         iv.role_category = classify_role(role) if iv.is_custom_role else "tech"
         return self.setup_view(iv)
 
+    @_budgeted
     def load_vacancy(self, iv: Interview, text: str) -> dict[str, Any]:
         self._require_step(iv, "setup")
         raw = (text or "").strip()
@@ -162,6 +178,8 @@ class Engine:
             raise EngineError("Вставь ссылку на вакансию или её текст.")
         try:
             ctx = extract_vacancy_context(raw)
+        except LLMError:
+            raise
         except Exception as exc:  # VacancyParseError и сетевые сбои
             raise EngineError(f"Не удалось разобрать вакансию: {exc}") from exc
 
@@ -187,11 +205,14 @@ class Engine:
         self._recompute_gaps(iv)
         return self.setup_view(iv)
 
+    @_budgeted
     def load_resume(self, iv: Interview, file_path: str) -> dict[str, Any]:
         self._require_step(iv, "setup")
         try:
             text = extract_resume_text(file_path)
             iv.resume = parse_resume(text)
+        except LLMError:
+            raise
         except Exception as exc:  # ResumeParseError
             raise EngineError(f"Не получилось разобрать резюме: {exc}") from exc
         if not iv.level and iv.resume.level_guess:
@@ -247,6 +268,7 @@ class Engine:
 
     # ── интервью ────────────────────────────────────────────────────────────
 
+    @_budgeted
     def start(self, iv: Interview) -> dict[str, Any]:
         self._require_step(iv, "setup")
         if not iv.role:
@@ -294,6 +316,7 @@ class Engine:
             return {"finished": True, "question": None}
         raise EngineError("Интервью ещё не начато.")
 
+    @_budgeted
     def answer(self, iv: Interview, text: str) -> dict[str, Any]:
         self._require_step(iv, "interview")
         answer_text = (text or "").strip()
@@ -335,11 +358,13 @@ class Engine:
             analysis.skills_touched = filter_skills_touched(
                 analysis.skills_touched, iv.required_skills
             )
-        except Exception as exc:
-            log.exception("answer analysis failed")
+        except LLMError:
+            raise
+        except Exception:
+            log.error("answer analysis failed")
             raise EngineError(
                 "Что-то пошло не так с анализом ответа. Попробуй отправить ещё раз."
-            ) from exc
+            ) from None
 
         intent = analysis.intent
         if intent == "clarification":
@@ -360,8 +385,9 @@ class Engine:
         if intent == "skip":
             return self._record(iv, question, answer_text, analysis, 0, "skip")
 
-        score = analysis.score if analysis.score is not None else 1
-        return self._record(iv, question, answer_text, analysis, score, "answer")
+        if intent != "answer" or analysis.score is None:
+            raise LLMError("invalid_response")
+        return self._record(iv, question, answer_text, analysis, analysis.score, "answer")
 
     def _record(
         self,
@@ -405,6 +431,9 @@ class Engine:
             "elapsed_seconds": round(elapsed, 1),
             "ideal_answer": analysis.ideal_answer if analysis else None,
         }
+        provenance = getattr(analysis, "llm_provenance", None)
+        if provenance:
+            entry["evaluation_provenance"] = provenance
         iv.answers.append(answer_text)
         iv.scores.append(entry)
         iv.question_num += 1
@@ -435,6 +464,7 @@ class Engine:
             "pace": pace,
             "finished": finished,
             "question": next_question,
+            "evaluation_provenance": provenance,
         }
 
     def _generation_context(self, iv: Interview) -> dict[str, Any]:
@@ -487,6 +517,7 @@ class Engine:
 
     # ── итоги ───────────────────────────────────────────────────────────────
 
+    @_budgeted
     def finish(self, iv: Interview) -> dict[str, Any]:
         if iv.step == "finished" and iv.summary is not None:
             return self.report_view(iv)
@@ -600,6 +631,7 @@ class Engine:
 
     # ── план, практика ──────────────────────────────────────────────────────
 
+    @_budgeted
     def study_plan(self, iv: Interview, days: int = 7) -> dict[str, Any]:
         if iv.summary is None:
             raise EngineError("План строится после завершения интервью.")
@@ -618,6 +650,8 @@ class Engine:
         )
         try:
             plan = build_study_plan(iv.role, iv.level, days, iv.focus_areas, context)
+        except LLMError:
+            raise
         except Exception as exc:  # StudyPlanError
             raise EngineError(f"Не получилось составить план: {exc}") from exc
         return {
@@ -634,6 +668,7 @@ class Engine:
             "total_minutes": sum(d.minutes for d in plan),
         }
 
+    @_budgeted
     def practice_generate(self, iv: Interview, kind: str) -> dict[str, Any]:
         if iv.summary is None:
             raise EngineError("Практика доступна после завершения интервью.")
@@ -649,6 +684,8 @@ class Engine:
         )
         try:
             task = generate_task(kind, iv.role, iv.level, iv.required_skills, context)
+        except LLMError:
+            raise
         except Exception as exc:  # PracticeError
             raise EngineError(f"Не получилось подготовить задание: {exc}") from exc
         iv.practice_task = task
@@ -661,12 +698,15 @@ class Engine:
             "hints": task.hints,
         }
 
+    @_budgeted
     def practice_evaluate(self, iv: Interview, solution: str) -> dict[str, Any]:
         task = iv.practice_task
         if task is None:
             raise EngineError("Сначала получи задание.")
         try:
             ev = evaluate_solution(task, solution, iv.level)
+        except LLMError:
+            raise
         except Exception as exc:  # PracticeError
             raise EngineError(f"{exc}") from exc
         return {
@@ -752,6 +792,7 @@ def build_report_view(data: dict[str, Any]) -> dict[str, Any]:
                 "star": sc.get("star"),
                 "elapsed_seconds": sc.get("elapsed_seconds"),
                 "category": sc.get("category"),
+                "evaluation_provenance": sc.get("evaluation_provenance"),
             }
         )
     dims = summary.get("dimensions") or {}
