@@ -72,6 +72,10 @@ class EngineError(RuntimeError):
     """Ошибка, понятная пользователю (показывается в интерфейсе как есть)."""
 
 
+class QuestionChanged(EngineError):
+    """Отправка относится к вопросу, который уже был обработан."""
+
+
 @dataclass
 class Interview:
     id: str
@@ -288,24 +292,46 @@ class Engine:
 
     def current_question(self, iv: Interview) -> dict[str, Any]:
         """Текущее состояние для восстановления страницы интервью после перезагрузки."""
-        if iv.step == "interview" and iv.question_num < len(iv.questions):
-            return {"finished": False, "question": self._question_view(iv)}
-        if iv.step == "finished" or (iv.step == "interview" and iv.question_num >= len(iv.questions)):
-            return {"finished": True, "question": None}
-        raise EngineError("Интервью ещё не начато.")
+        with iv.lock:
+            if iv.step not in ("interview", "finished"):
+                raise EngineError("Интервью ещё не начато.")
+            finished = iv.step == "finished" or self._interview_complete(iv)
+            return {
+                "finished": finished,
+                "question": None if finished else self._question_view(iv),
+                "processed": iv.question_num,
+            }
 
-    def answer(self, iv: Interview, text: str) -> dict[str, Any]:
+    @staticmethod
+    def _interview_complete(iv: Interview) -> bool:
+        return iv.question_num >= len(iv.questions) or should_stop_interview(
+            iv.question_num, iv.min_q, iv.max_q, iv.scores, iv.required_skills
+        )
+
+    def _require_current_question(self, iv: Interview, expected_question: int | None) -> None:
+        if expected_question is not None and (
+            iv.step != "interview" or iv.question_num + 1 != expected_question
+            or self._interview_complete(iv)
+        ):
+            raise QuestionChanged("Этот вопрос уже недоступен. Проверь состояние интервью.")
         self._require_step(iv, "interview")
+        if self._interview_complete(iv):
+            raise EngineError("Все вопросы интервью уже обработаны.")
+
+    def answer(
+        self, iv: Interview, text: str, *, expected_question: int | None = None
+    ) -> dict[str, Any]:
         answer_text = (text or "").strip()
         if not answer_text:
             raise EngineError("Напиши ответ или нажми «Пропустить».")
         answer_text = answer_text[:_MAX_ANSWER_CHARS]
         with iv.lock:
+            self._require_current_question(iv, expected_question)
             return self._answer_locked(iv, answer_text)
 
-    def skip(self, iv: Interview) -> dict[str, Any]:
-        self._require_step(iv, "interview")
+    def skip(self, iv: Interview, *, expected_question: int | None = None) -> dict[str, Any]:
         with iv.lock:
+            self._require_current_question(iv, expected_question)
             question = iv.questions[iv.question_num]
             return self._record(iv, question, "(пропущено)", None, 0, "skip")
 
@@ -411,9 +437,7 @@ class Engine:
         iv.clarifications_used = 0
         iv.pending_dont_know = False
 
-        finished = should_stop_interview(
-            iv.question_num, iv.min_q, iv.max_q, iv.scores, iv.required_skills
-        ) or iv.question_num >= len(iv.questions)
+        finished = self._interview_complete(iv)
         next_question = None
         if not finished:
             iv.question_started_at = time.time()

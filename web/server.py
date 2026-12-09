@@ -25,6 +25,7 @@ from sokrat.feedback import save_feedback, summary as feedback_summary
 from sokrat.engine import (
     PRESET_ROLES,
     EngineError,
+    QuestionChanged,
     build_report_view,
     engine,
     report_markdown,
@@ -91,6 +92,11 @@ async def security_headers(request: Request, call_next):
 @app.exception_handler(EngineError)
 async def engine_error_handler(_: Request, exc: EngineError):
     return JSONResponse({"error": str(exc)}, status_code=400)
+
+
+@app.exception_handler(QuestionChanged)
+async def question_changed_handler(_: Request, exc: QuestionChanged):
+    return JSONResponse({"error": str(exc)}, status_code=409)
 
 
 @app.exception_handler(HTTPException)
@@ -239,7 +245,11 @@ class ParamsBody(BaseModel):
     skills: str | list[str] | None = None
 
 
-class AnswerBody(BaseModel):
+class QuestionBody(BaseModel):
+    expected_question: int | None = Field(default=None, ge=1)
+
+
+class AnswerBody(QuestionBody):
     text: str = Field(max_length=20000)
 
 
@@ -345,12 +355,18 @@ def current_question(interview_id: str, user: str = Depends(current_user)):
 
 @app.post("/api/interviews/{interview_id}/answer", dependencies=[Depends(heavy_limit)])
 def answer(interview_id: str, body: AnswerBody, user: str = Depends(current_user)):
-    return engine.answer(engine.get(interview_id, user), body.text)
+    return engine.answer(
+        engine.get(interview_id, user), body.text, expected_question=body.expected_question
+    )
 
 
 @app.post("/api/interviews/{interview_id}/skip")
-def skip(interview_id: str, user: str = Depends(current_user)):
-    return engine.skip(engine.get(interview_id, user))
+def skip(
+    interview_id: str, body: QuestionBody | None = None, user: str = Depends(current_user)
+):
+    return engine.skip(
+        engine.get(interview_id, user), expected_question=body.expected_question if body else None
+    )
 
 
 @app.post("/api/interviews/{interview_id}/finish")

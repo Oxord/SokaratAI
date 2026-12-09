@@ -322,9 +322,18 @@
       return;
     }
     if (!W.iv || W.iv.step !== 'setup') {
+      const route = location.hash;
       loading('Готовлю сессию…');
-      try { W.iv = await api('/api/interviews', { method: 'POST' }); W.step = 1; W.tab = 'vacancy'; }
-      catch (e) { retryPage('Не удалось подготовить интервью', e.message, wizard); return; }
+      try {
+        const setup = await api('/api/interviews', { method: 'POST' });
+        if (location.hash !== route) return;
+        W.iv = setup;
+        W.step = 1;
+        W.tab = 'vacancy';
+      } catch (e) {
+        if (location.hash === route) retryPage('Не удалось подготовить интервью', e.message, wizard);
+        return;
+      }
     }
     renderWizard();
   }
@@ -732,14 +741,18 @@
       setBusy(skip ? 'Пропускаю вопрос…' : 'Проверяю ответ…');
       let res;
       try {
-        res = await api(`/api/interviews/${id}/${skip ? 'skip' : 'answer'}`, skip ? { method: 'POST' } : { method: 'POST', json: { text } });
+        const expected_question = current.number;
+        res = await api(`/api/interviews/${id}/${skip ? 'skip' : 'answer'}`, {
+          method: 'POST',
+          json: skip ? { expected_question } : { text, expected_question },
+        });
         if (!res || !['clarification', 'dont_know', 'meta', 'scored'].includes(res.kind)
           || (res.kind === 'scored' && !res.finished && !res.question)) {
           throw new Error('Не удалось прочитать ответ сервера.');
         }
       } catch (e) {
         if (!isActive()) return;
-        needsCheck = !e.status || e.status >= 500;
+        needsCheck = !e.status || e.status === 408 || e.status === 409 || e.status >= 500;
         setBusy();
         error.textContent = needsCheck
           ? `${e.message} Проверь состояние интервью перед повтором.`
@@ -762,8 +775,12 @@
       try {
         const res = await api(`/api/interviews/${id}/question`);
         if (!isActive()) return;
+        if (!res || (res.finished !== true && !Number.isInteger(res.question?.number))) {
+          throw new Error('Не удалось прочитать состояние интервью.');
+        }
         needsCheck = false;
         if (res.finished) {
+          if (Number.isInteger(res.processed)) updateProgress(res.processed);
           setEnded();
           finishBtn.textContent = 'Открыть отчёт';
         } else if (res.question.number !== current.number) {

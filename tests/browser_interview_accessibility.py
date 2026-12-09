@@ -57,6 +57,7 @@ class InterviewStub:
         self.report_count = report_count
         self.number = 1
         self.answers = []
+        self.answer_questions = []
         self.pending_answer = None
         self.finish_calls = 0
         self.finished = False
@@ -104,7 +105,9 @@ class InterviewStub:
             else:
                 route.fulfill(json={"finished": self.finished, "question": question(self.number)})
         elif path == f"{INTERVIEW}/answer":
-            self.answers.append(json.loads(req.post_data)["text"])
+            payload = json.loads(req.post_data)
+            self.answers.append(payload["text"])
+            self.answer_questions.append(payload["expected_question"])
             self.pending_answer = route
         elif path == f"{INTERVIEW}/finish":
             self.finish_calls += 1
@@ -290,6 +293,7 @@ class InterviewAccessibility(unittest.TestCase):
         expect(page.get_by_text("Черновик предыдущего ответа")).to_be_visible()
         expect(page.locator(".draft-text")).to_have_text(ANSWER)
         self.assertEqual(stub.answers, [ANSWER])
+        self.assertEqual(stub.answer_questions, [1])
 
     def test_questions_and_composer_fit_common_widths(self):
         for width in [360, 768, 1440]:
