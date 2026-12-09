@@ -526,26 +526,116 @@
           it.label, it.hint ? h('small', {}, it.hint) : null))));
   }
 
+  const competencyPriority = { must_have: 'Обязательный', nice_to_have: 'Будет плюсом' };
+  const competencyStatus = {
+    unasked: 'Не проверено',
+    asked_no_answer: 'Нет оценённого ответа',
+    observed: 'Есть оценённый ответ',
+  };
+
+  function competencyEditor(map, onEdit) {
+    const rows = map.skills;
+    const edits = rows.map(({ skill, priority }) => ({ skill, priority }));
+    const skillInput = h('input', {
+      id: 'new-competency', type: 'text', maxlength: 40, required: true, autocomplete: 'off',
+    });
+    const add = h('form', {
+      class: 'row',
+      onsubmit: (event) => {
+        event.preventDefault();
+        const skill = skillInput.value.trim();
+        if (!skill) { skillInput.focus(); return; }
+        onEdit([...edits, { skill, priority: 'must_have' }], 'new-competency');
+      },
+    },
+      h('label', { class: 'field grow' }, h('span', {}, 'Новый навык'), skillInput),
+      h('button', { class: 'btn btn-plain btn-sm', type: 'submit' }, 'Добавить навык'));
+
+    return h('section', { class: 'stack', 'aria-labelledby': 'competency-editor-title' },
+      h('h3', { id: 'competency-editor-title' }, 'Компетенции вакансии'),
+      h('p', { class: 'muted' }, 'Укажи приоритеты. Обязательные навыки получат вопросы в первую очередь.'),
+      rows.length ? rows.map((row, i) => {
+        const id = `competency-priority-${i}`;
+        const select = h('select', {
+          id,
+          'aria-label': `Приоритет навыка ${row.skill}`,
+          onchange: async () => {
+            const changed = edits.map((item, index) => index === i ? { ...item, priority: select.value } : item);
+            if (!await onEdit(changed, id)) select.value = row.priority;
+          },
+        }, Object.entries(competencyPriority).map(([key, label]) =>
+          h('option', { value: key, selected: row.priority === key }, label)));
+        const origin = row.priority_source === 'vacancy' ? 'Приоритет указан в вакансии'
+          : row.priority_source === 'user' ? 'Приоритет указан тобой' : 'Приоритет предполагается';
+        return h('div', { class: 'resume-evidence' },
+          h('div', { class: 'row' }, h('b', { class: 'grow' }, row.skill), select,
+            h('button', {
+              type: 'button', class: 'btn btn-plain btn-sm', 'aria-label': `Убрать навык ${row.skill}`,
+              onclick: () => onEdit(edits.filter((_, index) => index !== i), 'new-competency'),
+            }, 'Убрать')),
+          row.source_quote ? h('blockquote', {}, row.source_quote)
+            : h('p', { class: 'muted' }, 'Дословный фрагмент вакансии не найден.'),
+          h('small', { class: 'muted' }, origin));
+      }) : h('p', { class: 'muted' }, 'Подтверждённых требований пока нет. Можно добавить навыки вручную.'),
+      rows.length < 10 ? add : h('small', { class: 'muted' }, 'В карту помещается до 10 навыков.'));
+  }
+
+  function competencyReport(map) {
+    if (!map?.skills?.length) return null;
+    return h('section', { class: 'panel' },
+      h('h3', {}, 'Покрытие компетенций'),
+      h('p', { class: 'muted' }, 'Покрытие показывает, по каким навыкам есть оценённый ответ.'),
+      h('ul', {}, map.skills.map((row) => h('li', {}, h('b', {}, row.skill),
+        ` · ${competencyPriority[row.priority]} · ${competencyStatus[row.status]}`,
+        row.asked ? ` (${row.observations} из ${row.asked})` : ''))));
+  }
+
   function wizStepParams() {
     const iv = W.iv, cfg = S.config;
-    const set = async (patch) => {
-      try { W.iv = await api(`/api/interviews/${iv.id}/params`, { method: 'POST', json: patch }); renderWizard(); }
-      catch (e) { toast(e.message, true); }
+    const map = iv.competency_map;
+    let saving = false;
+    let starting = false;
+    const route = location.hash;
+    const isCurrent = () => location.hash === route && W.iv?.id === iv.id && W.step === 3;
+    const set = async (patch, focusId) => {
+      if (saving || starting) return false;
+      saving = true;
+      const controls = [...document.querySelectorAll('.wizard button, .wizard input, .wizard select')]
+        .filter((control) => !control.disabled);
+      controls.forEach((control) => { control.disabled = true; });
+      try {
+        const json = map ? patch : { ...patch, skills: skills.value };
+        const next = await api(`/api/interviews/${iv.id}/params`, { method: 'POST', json });
+        if (!isCurrent()) return false;
+        W.iv = next;
+        renderWizard();
+        document.getElementById(focusId)?.focus();
+        return true;
+      } catch (e) {
+        if (isCurrent()) toast(e.message, true);
+        return false;
+      } finally {
+        saving = false;
+        controls.forEach((control) => { control.disabled = false; });
+      }
     };
     const skills = h('input', { type: 'text', value: (iv.skills || []).join(', '), placeholder: 'Docker, Kubernetes, Terraform' });
-    skills.addEventListener('change', () => set({ skills: skills.value }));
     const ready = iv.level && iv.interview_type;
     const startBtn = h('button', { class: 'btn btn-primary btn-lg', disabled: !ready }, 'Начать интервью →');
     startBtn.addEventListener('click', async () => {
+      if (saving || starting) return;
+      starting = true;
       const done = busyButton(startBtn, 'Готовлю вопросы…');
       try {
-        await api(`/api/interviews/${iv.id}/params`, { method: 'POST', json: { skills: skills.value } });
+        if (!map) await api(`/api/interviews/${iv.id}/params`, { method: 'POST', json: { skills: skills.value } });
         const res = await api(`/api/interviews/${iv.id}/start`, { method: 'POST' });
+        if (!isCurrent()) return;
         S.first[iv.id] = res.question;
         const id = iv.id;
         W.iv = null;
         location.hash = `#/interview/${id}`;
-      } catch (e) { toast(e.message, true); done(); }
+      } catch (e) { if (isCurrent()) toast(e.message, true); done(); }
+      finally { starting = false; }
     });
     return h('div', { class: 'panel stack' },
       h('h2', {}, 'Настрой интервью'),
@@ -557,7 +647,8 @@
       h('div', { class: 'row' },
         h('button', { class: 'chip' + (iv.stress ? ' active' : ''), onclick: () => set({ stress: !iv.stress }) }, '🔥 Стресс-режим', h('small', {}, '90 сек, без уточнений')),
         h('button', { class: 'chip' + (iv.lang === 'en' ? ' active' : ''), onclick: () => set({ lang: iv.lang === 'en' ? 'ru' : 'en' }) }, '🌐 English', h('small', {}, 'интервью на английском'))),
-      h('label', { class: 'field' }, h('span', {}, 'Навыки в фокусе (через запятую, необязательно)'), skills),
+      map ? competencyEditor(map, (competencies, focus) => set({ competencies }, focus))
+        : h('label', { class: 'field' }, h('span', {}, 'Навыки в фокусе (через запятую, необязательно)'), skills),
       h('div', { class: 'row', style: 'justify-content:space-between' },
         h('button', { class: 'btn btn-plain', onclick: () => { W.step = 2; renderWizard(); } }, '← Назад'),
         startBtn));
@@ -602,7 +693,11 @@
       loading('Открываю интервью…');
       try {
         const res = await api(`/api/interviews/${id}/question`);
-        if (res.finished) { location.hash = `#/report/${id}`; return; }
+        if (res.finished) {
+          if (res.report_pending) await api(`/api/interviews/${id}/finish`, { method: 'POST' });
+          location.hash = `#/report/${id}`;
+          return;
+        }
         q = res.question;
       } catch (e) { toast(e.message, true); location.hash = '#/new'; return; }
     }
@@ -643,6 +738,9 @@
         h('div', { class: 'avatar' }, h('img', { src: '/static/mascot.png', alt: '' })),
         h('div', { class: 'bubble-msg' },
           h('div', { class: 'q-head' }, `Вопрос ${question.number}`, ' · ', question.type_label),
+          question.competency ? h('p', { class: 'muted' },
+            question.competency.skill ? h('b', {}, question.competency.skill + ' · ') : null,
+            question.competency.reason) : null,
           h('div', { class: 'q-text' }, question.text)));
       thread.append(qMsg);
       if (S.config.tts) speak(question.text);
@@ -828,6 +926,9 @@
           h('span', {}, c.name, h('span', { class: 'muted' }, `  вес ${c.weight_pct}%`)),
           h('div', { class: 'meter ' + pctClass(c.value) }, h('i', { style: `width:${c.value}%` })),
           h('span', {}, `${Math.round(c.value)}%`)))));
+    } else if (r.readiness_note) {
+      blocks.push(h('div', { class: 'panel' }, h('h3', {}, 'Индекс готовности к вакансии'),
+        h('p', { class: 'muted' }, r.readiness_note)));
     }
 
     const row2 = [];
@@ -836,7 +937,7 @@
         r.dimensions.map((d) => h('div', { class: 'dim-row' }, h('span', {}, d.label),
           h('div', { class: 'meter ' + pctClass(d.value * 10) }, h('i', { style: `width:${d.value * 10}%` })), h('span', {}, d.value)))));
     }
-    if (r.skills_coverage && r.skills_coverage.length) {
+    if (!r.competency_map && r.skills_coverage && r.skills_coverage.length) {
       row2.push(h('div', { class: 'panel' }, h('h3', {}, '🎯 Покрытие навыков'),
         r.skills_coverage.map((e) => e.questions_count
           ? h('div', { class: 'dim-row' }, h('span', {}, e.skill),
@@ -845,6 +946,8 @@
     }
     if (row2.length) blocks.push(h('div', { class: row2.length > 1 ? 'grid-2' : '' }, row2));
 
+    const competencyPanel = competencyReport(r.competency_map);
+    if (competencyPanel) blocks.push(competencyPanel);
     if (r.gap_analysis) blocks.push(h('div', { class: 'panel' }, h('h3', {}, '📄 Резюме ↔ вакансия'), gapsView(r.gap_analysis)));
 
     if (r.star) {

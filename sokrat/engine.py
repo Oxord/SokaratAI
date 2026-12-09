@@ -11,12 +11,22 @@ import logging
 import threading
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import Any
 
 from .analyzer import DIMENSION_LABELS, analyze_answer_llm, filter_skills_touched
 from .company_profile import CompanyProfile, build_company_profile
+from .competency_map import (
+    MUST_HAVE,
+    Competency,
+    choose_question,
+    edit_competencies,
+    extract_competencies,
+    map_view,
+    required_coverage_reached,
+    tag_question_pool,
+)
 from .gap_analysis import GapAnalysis, analyze_gaps, canonical_skill, resume_without_excluded
 from .history import build_dynamics, other_vacancies, recent_weak_topics
 from .interview_rules import (
@@ -24,6 +34,7 @@ from .interview_rules import (
     INTERVIEW_TYPES,
     LEVELS,
     TYPE_LABEL,
+    _HARD_MAX,
     _MAX_ROLE_LEN,
     _extract_weak_topics,
     _pace_score,
@@ -96,6 +107,7 @@ class Interview:
     resume: ResumeProfile | None = None
     resume_excluded_skills: set[str] = field(default_factory=set)
     gaps: GapAnalysis | None = None
+    competencies: list[Competency] = field(default_factory=list)
 
     questions: list[dict] = field(default_factory=list)
     question_num: int = 0
@@ -147,14 +159,19 @@ class Engine:
     # ── подготовка ──────────────────────────────────────────────────────────
 
     def set_role(self, iv: Interview, role: str, custom: bool) -> dict[str, Any]:
-        self._require_step(iv, "setup")
         role = (role or "").strip()[:_MAX_ROLE_LEN]
         if len(role) < 3:
             raise EngineError("Название должности слишком короткое (минимум 3 символа).")
-        iv.role = role
-        iv.is_custom_role = custom or role not in PRESET_ROLES
-        iv.role_category = classify_role(role) if iv.is_custom_role else "tech"
-        return self.setup_view(iv)
+        with iv.lock:
+            self._require_step(iv, "setup")
+            iv.role = role
+            iv.is_custom_role = custom or role not in PRESET_ROLES
+            iv.role_category = classify_role(role) if iv.is_custom_role else "tech"
+            if iv.vacancy:
+                iv.vacancy = iv.company = iv.gaps = None
+                iv.competencies = []
+                iv.required_skills = []
+            return self.setup_view(iv)
 
     def load_vacancy(self, iv: Interview, text: str) -> dict[str, Any]:
         self._require_step(iv, "setup")
@@ -166,26 +183,27 @@ class Engine:
         except Exception as exc:  # VacancyParseError и сетевые сбои
             raise EngineError(f"Не удалось разобрать вакансию: {exc}") from exc
 
-        iv.vacancy = ctx
-        iv.role = ctx.title or raw[:_MAX_ROLE_LEN]
-        iv.is_custom_role = True
-        iv.role_category = classify_role(iv.role)
-        if ctx.level_guess:
-            iv.level = ctx.level_guess
-        if ctx.interview_type_guess:
-            iv.interview_type = ctx.interview_type_guess
-        iv.required_skills = list(ctx.skills)
-
-        iv.company = None
-        if ctx.company:
-            profile = build_company_profile(ctx.company, ctx)
-            if not profile.is_empty():
+        profile = build_company_profile(ctx.company, ctx) if ctx.company else None
+        with iv.lock:
+            self._require_step(iv, "setup")
+            iv.vacancy = ctx
+            iv.role = ctx.title or raw[:_MAX_ROLE_LEN]
+            iv.is_custom_role = True
+            iv.role_category = classify_role(iv.role)
+            if ctx.level_guess:
+                iv.level = ctx.level_guess
+            if ctx.interview_type_guess:
+                iv.interview_type = ctx.interview_type_guess
+            iv.competencies = extract_competencies(ctx.skills, ctx.source_text)
+            iv.required_skills = [row.skill for row in iv.competencies]
+            iv.company = None
+            if profile and not profile.is_empty():
                 iv.company = profile
                 suggested = suggest_persona(profile.industry, ctx.company_description)
                 if suggested != DEFAULT_PERSONA:
                     iv.persona = suggested
-        self._recompute_gaps(iv)
-        return self.setup_view(iv)
+            self._recompute_gaps(iv)
+            return self.setup_view(iv)
 
     def load_resume(self, iv: Interview, file_path: str) -> dict[str, Any]:
         self._require_step(iv, "setup")
@@ -225,7 +243,31 @@ class Engine:
             return self.setup_view(iv)
 
     def set_params(self, iv: Interview, params: dict[str, Any]) -> dict[str, Any]:
+        with iv.lock:
+            return self._set_params_locked(iv, params)
+
+    def _set_params_locked(self, iv: Interview, params: dict[str, Any]) -> dict[str, Any]:
         self._require_step(iv, "setup")
+        updated = None
+        skills = params.get("skills")
+        parsed = (
+            _parse_skills(skills) if isinstance(skills, str)
+            else _parse_skills(",".join(str(s) for s in skills or []))
+        )
+        if "competencies" in params:
+            if not iv.vacancy or "skills" in params:
+                raise EngineError("Карта редактируется отдельно после загрузки вакансии.")
+            try:
+                updated = edit_competencies(iv.competencies, iv.vacancy.source_text, params["competencies"])
+            except ValueError as exc:
+                raise EngineError(str(exc)) from exc
+        elif "skills" in params and iv.vacancy:
+            by_key = {row.key: row for row in iv.competencies}
+            updates = [
+                {"skill": row.skill, "priority": by_key.get(row.key, row).priority}
+                for row in extract_competencies(parsed, iv.vacancy.source_text)
+            ]
+            updated = edit_competencies(iv.competencies, iv.vacancy.source_text, updates)
         level = params.get("level")
         if level is not None:
             if level not in LEVELS:
@@ -251,12 +293,12 @@ class Engine:
         lang = params.get("lang")
         if lang is not None:
             iv.lang = "en" if lang == "en" else "ru"
-        if "skills" in params:
-            skills = params["skills"]
-            iv.required_skills = (
-                _parse_skills(skills) if isinstance(skills, str)
-                else _parse_skills(",".join(str(s) for s in skills or []))
-            )
+        if updated is not None:
+            iv.competencies = updated
+            iv.required_skills = [row.skill for row in updated]
+            self._recompute_gaps(iv)
+        elif "skills" in params:
+            iv.required_skills = parsed
             self._recompute_gaps(iv)
         return self.setup_view(iv)
 
@@ -291,6 +333,7 @@ class Engine:
         repeat_needed = bool(context.get("repeat"))
 
         db = load_questions_db()
+        reserve = min(3, len(iv.competencies), _HARD_MAX - iv.max_q)
         questions = get_personalized_questions(
             db,
             iv.role,
@@ -298,16 +341,21 @@ class Engine:
             iv.interview_type,
             iv.required_skills,
             iv.is_custom_role or iv.resume is not None or stylized or repeat_needed,
-            iv.max_q,
+            iv.max_q + reserve,
             iv.role_category,
             context["text"],
         )
+        if iv.competencies:
+            questions = tag_question_pool(questions, iv.competencies)
         if not questions:
             raise EngineError("Не удалось подготовить вопросы. Попробуй ещё раз.")
 
         iv.questions = questions
         iv.question_num = 0
         iv.answers, iv.scores = [], []
+        if iv.competencies:
+            self._select_question(iv)
+            iv.competencies = [replace(row, source_quote=None) for row in iv.competencies]
         iv.clarifications_used = 0
         iv.pending_dont_know = False
         iv.started_at_iso = datetime.now(timezone.utc).isoformat()
@@ -325,24 +373,57 @@ class Engine:
 
     def current_question(self, iv: Interview) -> dict[str, Any]:
         """Текущее состояние для восстановления страницы интервью после перезагрузки."""
-        if iv.step == "interview" and iv.question_num < len(iv.questions):
-            return {"finished": False, "question": self._question_view(iv)}
-        if iv.step == "finished" or (iv.step == "interview" and iv.question_num >= len(iv.questions)):
-            return {"finished": True, "question": None}
-        raise EngineError("Интервью ещё не начато.")
+        with iv.lock:
+            if iv.step not in ("interview", "finished"):
+                raise EngineError("Интервью ещё не начато.")
+            finished = iv.step == "finished" or self._interview_complete(iv)
+            return {
+                "finished": finished,
+                "report_pending": finished and iv.summary is None,
+                "question": None if finished else self._question_view(iv),
+            }
+
+    @staticmethod
+    def _interview_complete(iv: Interview) -> bool:
+        if iv.question_num >= min(iv.max_q, len(iv.questions)):
+            return True
+        if iv.competencies:
+            return iv.question_num >= iv.min_q and required_coverage_reached(iv.competencies, iv.scores)
+        return should_stop_interview(iv.question_num, iv.min_q, iv.max_q, iv.scores, iv.required_skills)
+
+    @staticmethod
+    def _select_question(iv: Interview) -> bool:
+        position = iv.question_num
+        result = choose_question(
+            iv.questions[position:], iv.competencies, iv.scores,
+            seed=iv.id, gap_skills=iv.gaps.focus_skills if iv.gaps else None,
+        )
+        if result is None:
+            # Only exhausted competencies remain in the pool.
+            del iv.questions[position:]
+            return False
+        offset, reason = result
+        picked = iv.questions.pop(position + offset)
+        iv.questions.insert(position, {**picked, "selection_reason": reason})
+        return True
+
+    def _require_current_question(self, iv: Interview) -> None:
+        self._require_step(iv, "interview")
+        if self._interview_complete(iv):
+            raise EngineError("Интервью уже завершило проверку вопросов. Открой отчёт.")
 
     def answer(self, iv: Interview, text: str) -> dict[str, Any]:
-        self._require_step(iv, "interview")
         answer_text = (text or "").strip()
         if not answer_text:
             raise EngineError("Напиши ответ или нажми «Пропустить».")
         answer_text = answer_text[:_MAX_ANSWER_CHARS]
         with iv.lock:
+            self._require_current_question(iv)
             return self._answer_locked(iv, answer_text)
 
     def skip(self, iv: Interview) -> dict[str, Any]:
-        self._require_step(iv, "interview")
         with iv.lock:
+            self._require_current_question(iv)
             question = iv.questions[iv.question_num]
             return self._record(iv, question, "(пропущено)", None, 0, "skip")
 
@@ -442,15 +523,18 @@ class Engine:
             "elapsed_seconds": round(elapsed, 1),
             "ideal_answer": analysis.ideal_answer if analysis else None,
         }
+        if iv.competencies:
+            entry["competency_key"] = question.get("competency_key")
+            entry["competency_observed"] = intent == "answer" and analysis is not None and analysis.score is not None
         iv.answers.append(answer_text)
         iv.scores.append(entry)
         iv.question_num += 1
         iv.clarifications_used = 0
         iv.pending_dont_know = False
 
-        finished = should_stop_interview(
-            iv.question_num, iv.min_q, iv.max_q, iv.scores, iv.required_skills
-        ) or iv.question_num >= len(iv.questions)
+        finished = self._interview_complete(iv)
+        if not finished and iv.competencies:
+            finished = not self._select_question(iv)
         next_question = None
         if not finished:
             iv.question_started_at = time.time()
@@ -494,8 +578,17 @@ class Engine:
             if (iv.persona != DEFAULT_PERSONA or iv.stress)
             else ""
         )
+        must_have = [row.skill for row in iv.competencies if row.priority == MUST_HAVE]
+        optional = [row.skill for row in iv.competencies if row.priority != MUST_HAVE]
+        coverage_context = (
+            f"Карта проверки. Обязательные навыки: {', '.join(must_have) or 'нет'}. "
+            f"Дополнительные навыки: {', '.join(optional) or 'нет'}. Подготовь вопросы по разным навыкам."
+            if iv.competencies else ""
+        )
+        vacancy = replace(iv.vacancy, skills=iv.required_skills) if iv.vacancy else None
         parts = (
-            iv.vacancy.as_prompt_context() if iv.vacancy else "",
+            vacancy.as_prompt_context() if vacancy else "",
+            coverage_context,
             iv.company.as_prompt_context() if iv.company else "",
             resume_without_excluded(iv.resume, iv.resume_excluded_skills).as_prompt_context()
             if iv.resume else "",
@@ -513,7 +606,7 @@ class Engine:
 
     def _question_view(self, iv: Interview) -> dict[str, Any]:
         q = iv.questions[iv.question_num]
-        return {
+        view = {
             "number": iv.question_num + 1,
             "max": iv.max_q,
             "min": iv.min_q,
@@ -522,6 +615,13 @@ class Engine:
             "time_limit": STRESS_TIME_LIMIT_SEC if iv.stress else None,
             "clarifications_allowed": not iv.stress,
         }
+        if iv.competencies:
+            match = next((row for row in iv.competencies if row.key == q.get("competency_key")), None)
+            view["competency"] = {
+                "skill": match.skill if match else None,
+                "reason": q["selection_reason"],
+            }
+        return view
 
     # ── итоги ───────────────────────────────────────────────────────────────
 
@@ -559,7 +659,14 @@ class Engine:
             except Exception:
                 log.exception("dynamics build failed (best-effort, ignored)")
                 summary["dynamics"] = None
-            if iv.vacancy or iv.gaps:
+            if iv.competencies:
+                plan = map_view(iv.competencies, iv.scores, include_quotes=False)
+                summary["competency_map"] = plan
+                if any(row["status"] != "observed" for row in plan["skills"]):
+                    summary["readiness_note"] = (
+                        "Для индекса готовности нужны оценённые ответы по всем навыкам карты."
+                    )
+            if (iv.vacancy or iv.gaps) and not summary.get("readiness_note"):
                 summary["readiness"] = compute_readiness(summary, iv.gaps)
             iv.summary = summary
             iv.focus_areas = collect_focus_areas(
@@ -757,6 +864,7 @@ class Engine:
                 else None
             ),
             "gaps": iv.gaps.to_dict(include_evidence=iv.step == "setup") if iv.gaps else None,
+            "competency_map": map_view(iv.competencies) if v and iv.step == "setup" else None,
         }
 
     @staticmethod
@@ -827,9 +935,11 @@ def build_report_view(data: dict[str, Any]) -> dict[str, Any]:
         "resources": summary.get("resources", []),
         "star": summary.get("star"),
         "readiness": summary.get("readiness"),
+        "readiness_note": summary.get("readiness_note"),
         "dynamics": summary.get("dynamics"),
         "company_profile": data.get("company_profile"),
         "gap_analysis": data.get("gap_analysis"),
+        "competency_map": summary.get("competency_map"),
         "items": items,
     }
 
@@ -848,10 +958,26 @@ def report_markdown(view: dict[str, Any]) -> str:
         lines += ["", f"### Индекс готовности к вакансии: {readiness['index']}/100 — {readiness['label']}"]
         for c in readiness.get("components", []):
             lines.append(f"- {c['name']}: {c['value']:g}% (вес {c['weight_pct']}%)")
+    elif view.get("readiness_note"):
+        lines += ["", "### Индекс готовности к вакансии", view["readiness_note"]]
     if view["has_dimensions"]:
         lines += ["", "### Профиль интервью (0–10)"]
         lines += [f"- {d['label']}: {d['value']}" for d in view["dimensions"]]
-    if view["skills_coverage"]:
+    competency_plan = view.get("competency_map")
+    if competency_plan:
+        labels = {
+            "unasked": "не проверено",
+            "asked_no_answer": "нет оценённого ответа",
+            "observed": "есть оценённый ответ",
+        }
+        lines += ["", "### Покрытие компетенций"]
+        for row in competency_plan["skills"]:
+            priority = "обязательный" if row["priority"] == MUST_HAVE else "дополнительный"
+            lines.append(
+                f"- {row['skill']}, {priority}. {labels[row['status']].capitalize()} "
+                f"({row['observations']} из {row['asked']})."
+            )
+    elif view["skills_coverage"]:
         lines += ["", "### Покрытие навыков"]
         for e in view["skills_coverage"]:
             if e.get("questions_count"):

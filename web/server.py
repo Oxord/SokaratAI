@@ -12,7 +12,7 @@ import re
 import tempfile
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
@@ -20,6 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from sokrat.analytics import aggregate as analytics_aggregate
+from sokrat.competency_map import MAX_SKILLS
 from sokrat.config import SESSIONS_DIR
 from sokrat.feedback import save_feedback, summary as feedback_summary
 from sokrat.engine import (
@@ -234,6 +235,11 @@ class ResumeCorrectionBody(BaseModel):
     excluded: bool
 
 
+class CompetencyBody(BaseModel):
+    skill: str = Field(min_length=1, max_length=40)
+    priority: Literal["must_have", "nice_to_have"]
+
+
 class ParamsBody(BaseModel):
     level: str | None = None
     interview_type: str | None = None
@@ -242,6 +248,7 @@ class ParamsBody(BaseModel):
     stress: bool | None = None
     lang: str | None = None
     skills: str | list[str] | None = None
+    competencies: list[CompetencyBody] | None = Field(default=None, max_length=MAX_SKILLS)
 
 
 class AnswerBody(BaseModel):

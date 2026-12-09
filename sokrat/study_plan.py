@@ -44,9 +44,15 @@ def collect_focus_areas(
 
     for skill in (gaps or {}).get("missing", []):
         add(f"{skill} (нет в резюме, требуется вакансией)")
+    plan = summary.get("competency_map")
+    statuses = {row["skill"]: row["status"] for row in plan["skills"]} if plan else {}
     for entry in summary.get("skills_coverage") or []:
         if entry.get("questions_count", 0) == 0:
-            add(f"{entry.get('skill', '')} (не раскрыт на интервью)")
+            skill = entry.get("skill", "")
+            if not plan:
+                add(f"{skill} (не раскрыт на интервью)")
+            elif statuses.get(skill) != "observed":
+                add(f"{skill} (нужна дополнительная проверка)")
         elif (entry.get("avg_score") or 0) < 6:
             add(f"{entry.get('skill', '')} (средний балл {entry.get('avg_score')}/10)")
     star = summary.get("star") or {}

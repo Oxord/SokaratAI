@@ -45,7 +45,7 @@ def _surface_forms(canon: str) -> set[str]:
 
 
 @lru_cache(maxsize=256)
-def _skill_pattern(skill: str) -> re.Pattern[str]:
+def skill_pattern(skill: str) -> re.Pattern[str]:
     forms = sorted(_surface_forms(skill), key=lambda item: (-len(item), item))
     variants = "|".join(re.escape(form) for form in forms)
     return re.compile(rf"(?<![\w+#.])(?:{variants})(?![\w+#])", re.I)
@@ -104,7 +104,7 @@ def _fragments(text: str) -> Iterable[tuple[str, bool]]:
                 yield fragment.strip(), learning_section
 
 
-def _quote(fragment: str, match: re.Match[str]) -> str:
+def skill_quote(fragment: str, match: re.Match[str]) -> str:
     limit = 200
     if len(fragment) <= limit:
         return fragment
@@ -121,7 +121,7 @@ def _check_resume(
         match = pattern.search(fragment)
         if not match:
             continue
-        quote = _quote(fragment, match)
+        quote = skill_quote(fragment, match)
         if (
             learning_section or _LEARNING.search(fragment) or _NEGATION.search(fragment)
             or _NOT_APPLIED.search(fragment) or _OTHER_PERSON.search(fragment)
@@ -223,14 +223,14 @@ def analyze_gaps(
             continue
         seen.add(norm)
 
-        pattern = _skill_pattern(norm)
+        pattern = skill_pattern(norm)
         status, resume_quote, reason = _check_resume(pattern, fragments)
         if norm in removed:
             status = "missing"
             reason = "Совпадение исключено тобой."
         buckets[status].append(label)
         vacancy_quote = next(
-            (_quote(text, match) for text, _ in requirements if (match := pattern.search(text))),
+            (skill_quote(text, match) for text, _ in requirements if (match := pattern.search(text))),
             None,
         )
         result.evidence.append({
@@ -252,7 +252,7 @@ def analyze_gaps(
 def resume_without_excluded(resume: ResumeProfile, excluded: set[str]) -> ResumeProfile:
     if not excluded:
         return resume
-    patterns = [_skill_pattern(skill) for skill in excluded]
+    patterns = [skill_pattern(skill) for skill in excluded]
 
     def retained(text: str) -> bool:
         return not any(pattern.search(text) for pattern in patterns)
