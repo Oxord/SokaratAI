@@ -156,7 +156,8 @@
     if (!page) return;
     const [, a, b] = (location.hash || '').split('/');
     if ((a === 'report' || a === 'saved') && b) printButton(page);
-    if ((a === 'report' || a === 'saved') && b && !page.querySelector('#pilot-feedback')) {
+    if ((a === 'report' || a === 'saved') && b && !page.hasAttribute('data-cohort-demo') &&
+        !page.querySelector('#pilot-feedback')) {
       page.append(feedbackPanel(b));
     } else if (a === 'cabinet') {
       if (!page.querySelector('#pilot-privacy')) page.append(privacyPanel());

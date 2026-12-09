@@ -768,7 +768,9 @@
           r.total_time_seconds ? h('span', { class: 'tag' }, `⏱ ${fmtDuration(r.total_time_seconds)}`) : null,
           r.stress ? h('span', { class: 'tag bad' }, '🔥 стресс-режим') : null)));
 
-    const blocks = [hero];
+    const blocks = r.cohort_demo
+      ? [h('p', { class: 'info-box' }, 'Демонстрационная тренировка'), hero]
+      : [hero];
 
     if (readiness) {
       blocks.push(h('div', { class: 'panel' },
@@ -879,7 +881,7 @@
           starView(it.star),
           it.ideal_answer ? h('div', { class: 'ideal' }, h('b', {}, '💡 Эталон\n'), it.ideal_answer) : null)))));
 
-    page(h('div', { class: 'container report stack' }, blocks));
+    page(h('div', { class: 'container report stack', 'data-cohort-demo': r.cohort_demo }, blocks));
   }
 
   function planView(p) {
@@ -944,6 +946,7 @@
 
     page(h('div', { class: 'container report stack' },
       h('div', { class: 'row' }, h('h2', { style: 'margin:0' }, `Привет, ${c.user}!`), h('span', { class: 'grow' }),
+        S.config.cohorts ? h('a', { class: 'btn btn-ghost', href: '/cohorts' }, 'Учебные группы') : null,
         h('a', { class: 'btn btn-primary', href: '#/new' }, '＋ Новое интервью')),
       h('div', { class: 'grid-3' },
         h('div', { class: 'card stat' }, h('div', { class: 'num' }, st.sessions), h('div', { class: 'muted' }, 'интервью')),

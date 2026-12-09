@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+from . import cohorts
 from .analyzer import DIMENSION_LABELS, analyze_answer_llm, filter_skills_touched
 from .company_profile import CompanyProfile, build_company_profile
 from .gap_analysis import GapAnalysis, analyze_gaps
@@ -114,6 +115,8 @@ class Interview:
     clarifications_used: int = 0
     pending_dont_know: bool = False
     ready_to_finish: bool = False
+    cohort_training: bool = False
+    cohort_demo: bool = False
     question_started_at: float | None = None
     started_at_iso: str = ""
 
@@ -187,6 +190,33 @@ class Engine:
             raise EngineError("Нет доступа к этой сессии.")
         iv.touched_at = time.time()
         return iv
+
+    @staticmethod
+    def cohort_cutoff() -> float:
+        return time.time() - _SESSION_TTL_SECONDS
+
+    def open_assigned_training(
+        self, user: str, assignment_id: str, *, before_create: Callable[[], None]
+    ) -> dict:
+        if self.storage is None:
+            raise EngineError("Учебные группы доступны в режиме SQLite.")
+
+        def snapshot(plan: dict, demo: bool) -> dict:
+            if plan["version"] != 1:
+                raise cohorts.CohortError("Версия учебной тренировки не поддерживается.")
+            before_create()
+            questions = plan["questions"]
+            iv = Interview(
+                id=str(uuid.uuid4()), user_id=user, step="interview", role=plan["role"],
+                level=plan["level"], interview_type="technical", mode="quick",
+                required_skills=plan["skills"], questions=questions,
+                min_q=len(questions), max_q=len(questions), question_started_at=time.time(),
+                started_at_iso=datetime.now(timezone.utc).isoformat(),
+                cohort_training=True, cohort_demo=demo,
+            )
+            return _snapshot(iv)
+
+        return cohorts.open_assignment(self.storage, assignment_id, user, snapshot, self.cohort_cutoff())
 
     def active(self, user_id: str) -> list[dict[str, Any]]:
         if self.storage is not None:
@@ -535,6 +565,8 @@ class Engine:
             "elapsed_seconds": round(elapsed, 1),
             "ideal_answer": analysis.ideal_answer if analysis else None,
         }
+        if iv.cohort_training:
+            entry["cohort_scoring_key"] = cohorts.scoring_key()
         iv.answers.append(answer_text)
         iv.scores.append(entry)
         iv.question_num += 1
@@ -651,7 +683,7 @@ class Engine:
             summary["star"] = aggregate_star(iv.scores)
             summary["dynamics"] = None
             try:
-                if iv.user_id or self.storage is None:
+                if not iv.cohort_demo and (iv.user_id or self.storage is None):
                     summary["dynamics"] = build_dynamics(
                         summary, iv.role, iv.id, None, iv.user_id, storage=self.storage,
                     )
@@ -703,6 +735,8 @@ class Engine:
             state["resume_profile"] = iv.resume.to_dict()
         if iv.gaps:
             state["gap_analysis"] = iv.gaps.to_dict()
+        if iv.cohort_demo:
+            state["cohort_demo"] = True
         return state
 
     def report_view(self, iv: Interview) -> dict[str, Any]:
@@ -729,6 +763,7 @@ class Engine:
             "company": iv.vacancy.company if iv.vacancy else "",
             "company_profile": iv.company.to_dict() if iv.company else None,
             "gap_analysis": iv.gaps.to_dict() if iv.gaps else None,
+            "cohort_demo": iv.cohort_demo,
         }
         view = build_report_view(data)
         view["other_vacancies"] = other
@@ -926,6 +961,7 @@ def build_report_view(data: dict[str, Any]) -> dict[str, Any]:
         "dynamics": summary.get("dynamics"),
         "company_profile": data.get("company_profile"),
         "gap_analysis": data.get("gap_analysis"),
+        "cohort_demo": bool(data.get("cohort_demo")),
         "items": items,
     }
 
@@ -939,6 +975,9 @@ def report_markdown(view: dict[str, Any]) -> str:
         f"## {view['verdict']} — {view['percentage']}%",
         f"_{view['total_score']}/{view['max_possible']} баллов_",
     ]
+    if view.get("cohort_demo"):
+        lines.insert(2, "> Демонстрационная тренировка.")
+        lines.insert(3, "")
     readiness = view.get("readiness")
     if readiness:
         lines += ["", f"### Индекс готовности к вакансии: {readiness['index']}/100 — {readiness['label']}"]

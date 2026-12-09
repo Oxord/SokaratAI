@@ -53,6 +53,13 @@ button { font: inherit; cursor: pointer; }
 .grow { flex: 1; }
 .hidden { display: none !important; }
 
+.cohort-page { padding-block: 32px 60px; overflow-wrap: anywhere; }
+.cohort-page form > label { display: grid; gap: 5px; }
+.cohort-page form > .cohort-consent { display: flex; align-items: baseline; gap: 8px; }
+.cohort-page input[type="checkbox"] { width: auto; }
+.cohort-item { padding-top: 12px; border-top: 1px solid var(--line); }
+.cohort-invite:empty, #cohort-status:empty { display: none; }
+
 /* ── Шапка ─────────────────────────────────────────────────────────────── */
 .nav {
   position: sticky; top: 0; z-index: 20;

@@ -8,7 +8,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
-_SCHEMA_VERSION = 1
+_SCHEMA_VERSION = 2
 _APPLICATION_ID = 0x534F4B52  # SOKR
 _SCHEMA = (
     """CREATE TABLE IF NOT EXISTS live (
@@ -31,6 +31,46 @@ _SCHEMA = (
     )""",
 )
 
+_COHORT_SCHEMA = (
+    """CREATE TABLE cohort_organizations (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, demo INTEGER NOT NULL CHECK(demo IN (0, 1))
+    )""",
+    """CREATE TABLE cohort_mentors (
+        organization_id TEXT NOT NULL REFERENCES cohort_organizations(id) ON DELETE CASCADE,
+        user TEXT NOT NULL REFERENCES accounts(name) ON DELETE CASCADE,
+        PRIMARY KEY (organization_id, user)
+    )""",
+    """CREATE TABLE cohort_groups (
+        id TEXT PRIMARY KEY,
+        organization_id TEXT NOT NULL REFERENCES cohort_organizations(id) ON DELETE CASCADE,
+        name TEXT NOT NULL
+    )""",
+    """CREATE TABLE cohort_members (
+        group_id TEXT NOT NULL REFERENCES cohort_groups(id) ON DELETE CASCADE,
+        user TEXT NOT NULL REFERENCES accounts(name) ON DELETE CASCADE,
+        PRIMARY KEY (group_id, user)
+    )""",
+    """CREATE TABLE cohort_invites (
+        group_id TEXT PRIMARY KEY REFERENCES cohort_groups(id) ON DELETE CASCADE,
+        digest TEXT NOT NULL UNIQUE, expires_at INTEGER NOT NULL,
+        remaining INTEGER NOT NULL CHECK (remaining >= 0)
+    )""",
+    """CREATE TABLE cohort_assignments (
+        id TEXT PRIMARY KEY,
+        group_id TEXT NOT NULL REFERENCES cohort_groups(id) ON DELETE CASCADE,
+        title TEXT NOT NULL, plan TEXT NOT NULL
+    )""",
+    """CREATE TABLE cohort_runs (
+        interview_id TEXT PRIMARY KEY,
+        assignment_id TEXT NOT NULL REFERENCES cohort_assignments(id) ON DELETE CASCADE,
+        user TEXT NOT NULL REFERENCES accounts(name) ON DELETE CASCADE
+    )""",
+    "CREATE INDEX cohort_groups_org ON cohort_groups(organization_id)",
+    "CREATE INDEX cohort_members_user ON cohort_members(user)",
+    "CREATE INDEX cohort_assignments_group ON cohort_assignments(group_id)",
+    "CREATE INDEX cohort_runs_assigned_user ON cohort_runs(assignment_id, user)",
+)
+
 
 def _json(value: dict[str, Any]) -> str:
     return json.dumps(value, ensure_ascii=False, allow_nan=False)
@@ -49,7 +89,7 @@ def _integrity(connection: sqlite3.Connection) -> None:
 def _is_sokrat_database(connection: sqlite3.Connection) -> bool:
     application = connection.execute("PRAGMA application_id").fetchone()[0]
     version = connection.execute("PRAGMA user_version").fetchone()[0]
-    return application == _APPLICATION_ID and version == _SCHEMA_VERSION
+    return application == _APPLICATION_ID and version in (1, _SCHEMA_VERSION)
 
 
 def _copy_database(connection: sqlite3.Connection, target: Path) -> None:
@@ -74,8 +114,8 @@ class SQLiteStore:
         with self.connection() as connection:
             with connection:
                 connection.execute("BEGIN IMMEDIATE")
+                version = connection.execute("PRAGMA user_version").fetchone()[0]
                 if not _is_sokrat_database(connection):
-                    version = connection.execute("PRAGMA user_version").fetchone()[0]
                     objects = connection.execute(
                         "SELECT 1 FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' LIMIT 1"
                     ).fetchone()
@@ -85,6 +125,9 @@ class SQLiteStore:
                     for statement in _SCHEMA:
                         connection.execute(statement)
                     connection.execute(f"PRAGMA application_id={_APPLICATION_ID}")
+                if version < _SCHEMA_VERSION:
+                    for statement in _COHORT_SCHEMA:
+                        connection.execute(statement)
                     connection.execute(f"PRAGMA user_version={_SCHEMA_VERSION}")
             connection.execute("PRAGMA journal_mode=WAL")
 
@@ -194,6 +237,7 @@ class SQLiteStore:
                 return 0, False
             reports = connection.execute("DELETE FROM reports WHERE owner=?", (username,)).rowcount
             connection.execute("DELETE FROM live WHERE owner=?", (username,))
+            connection.execute("DELETE FROM cohort_runs WHERE user=?", (username,))
             account = delete_account and bool(connection.execute(
                 "DELETE FROM accounts WHERE name=?", (username,)
             ).rowcount)
@@ -206,10 +250,11 @@ class SQLiteStore:
             ).fetchone()
         return json.loads(row[0]) if row else None
 
-    def reports(self, limit: int | None = None) -> Iterator[dict[str, Any]]:
+    def reports(self, limit: int | None = None, *, include_demo: bool = True) -> Iterator[dict[str, Any]]:
         with self.connection() as connection:
             for (payload,) in connection.execute(
-                "SELECT payload FROM reports ORDER BY id LIMIT ?", (-1 if limit is None else limit,)
+                """SELECT payload FROM reports WHERE (? OR json_extract(payload, '$.cohort_demo') IS NOT 1)
+                   ORDER BY id LIMIT ?""", (include_demo, -1 if limit is None else limit)
             ):
                 yield json.loads(payload)
 
@@ -230,9 +275,13 @@ class SQLiteStore:
             _copy_database(connection, target)
 
     @staticmethod
-    def restore(source: Path, target: Path) -> None:
+    def backup_file(source: Path, target: Path) -> None:
         with closing(sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True)) as source_db:
             _integrity(source_db)
             if not _is_sokrat_database(source_db):
-                raise ValueError("Копия SQLite создана другой версией схемы")
+                raise ValueError("Версия схемы исходной базы SQLite не поддерживается")
             _copy_database(source_db, target)
+
+    @staticmethod
+    def restore(source: Path, target: Path) -> None:
+        SQLiteStore.backup_file(source, target)

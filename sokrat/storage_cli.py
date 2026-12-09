@@ -114,7 +114,7 @@ def main() -> None:
         elif args.command == "backup":
             if not args.source.is_file():
                 raise FileNotFoundError("Исходная база не найдена")
-            SQLiteStore(args.source).backup(args.target)
+            SQLiteStore.backup_file(args.source, args.target)
         else:
             SQLiteStore.restore(args.source, args.target)
     except (OSError, ValueError, sqlite3.Error) as exc:

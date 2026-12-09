@@ -54,7 +54,7 @@ def iter_session_payloads(
     limit: int | None = None,
 ) -> Iterator[dict[str, Any]]:
     if storage is not None:
-        yield from storage.reports(limit)
+        yield from storage.reports(limit, include_demo=False)
         return
     directory = sessions_dir or SESSIONS_DIR
     for path in sorted(directory.glob("*.json"))[:limit]:
@@ -63,7 +63,7 @@ def iter_session_payloads(
         except (OSError, ValueError):
             log.debug("skip unreadable session %s", path, exc_info=True)
             continue
-        if isinstance(data, dict):
+        if isinstance(data, dict) and not data.get("cohort_demo"):
             yield data
 
 

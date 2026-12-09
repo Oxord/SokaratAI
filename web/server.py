@@ -20,6 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
+from sokrat import cohorts
 from sokrat.analytics import aggregate as analytics_aggregate
 from sokrat.config import SESSIONS_DIR
 from sokrat.feedback import delete_user_feedback, save_feedback, summary as feedback_summary
@@ -50,6 +51,7 @@ from sokrat.ratelimit import (
     format_wait,
     limiter,
 )
+from sokrat.storage import SQLiteStore
 from sokrat.stt import SaluteSpeechError, get_stt_client, tts_enabled
 from sokrat.users import register_with_salt, validate_credentials, verify_with_salt
 from web.auth import COOKIE_NAME, SESSION_DAYS, LoginThrottle, make_token, read_token
@@ -93,6 +95,11 @@ async def security_headers(request: Request, call_next):
 @app.exception_handler(EngineError)
 async def engine_error_handler(_: Request, exc: EngineError):
     return JSONResponse({"error": str(exc)}, status_code=409 if isinstance(exc, InterviewConflict) else 400)
+
+
+@app.exception_handler(cohorts.CohortError)
+async def cohort_error_handler(_: Request, exc: cohorts.CohortError):
+    return JSONResponse({"error": str(exc)}, status_code=404 if isinstance(exc, cohorts.CohortNotFound) else 400)
 
 
 @app.exception_handler(HTTPException)
@@ -173,6 +180,7 @@ def get_config(user: str = Depends(current_user)) -> dict[str, Any]:
         "llm_ready": llm_configured(),
         "stt": get_stt_client() is not None,
         "tts": tts_enabled(),
+        "cohorts": engine.storage is not None,
         "roles": PRESET_ROLES,
         "levels": [{"key": k, "label": LEVEL_LABELS["tech"].get(k, k)} for k in LEVELS],
         "types": [{"key": k, "label": v} for k, v in INTERVIEW_TYPES.items()],
@@ -538,6 +546,12 @@ class FeedbackBody(BaseModel):
 def feedback(body: FeedbackBody, user: str = Depends(current_user)) -> dict[str, bool]:
     if not _SESSION_ID_RE.match(body.session_id):
         raise HTTPException(status_code=400, detail="Некорректный номер сессии.")
+    if engine.storage is not None:
+        report = engine.storage.report(body.session_id)
+        if not report or str(report.get("user_id") or "") != user:
+            raise HTTPException(status_code=404, detail="Сессия не найдена.")
+        if report.get("cohort_demo"):
+            raise HTTPException(status_code=400, detail="Отзывы по демонстрационным сессиям не собираются.")
     save_feedback(
         session_id=body.session_id,
         user=user,
@@ -546,6 +560,82 @@ def feedback(body: FeedbackBody, user: str = Depends(current_user)) -> dict[str,
         comment=body.comment,
     )
     return {"ok": True}
+
+
+def _cohort_store() -> SQLiteStore:
+    if engine.storage is None:
+        raise HTTPException(status_code=404, detail="Учебные группы доступны в режиме SQLite.")
+    return engine.storage
+
+
+class CreateGroupBody(BaseModel):
+    organization_id: str = Field(max_length=64)
+    name: str = Field(max_length=80)
+
+
+class CohortInviteBody(BaseModel):
+    days: int = Field(default=14, ge=1, le=14)
+    max_uses: int = Field(default=50, ge=1, le=100)
+
+
+class JoinCohortBody(BaseModel):
+    code: str = Field(max_length=48)
+    share_aggregates: bool
+
+
+class CohortAssignmentBody(BaseModel):
+    title: str = Field(max_length=80)
+    plan_id: str = Field(max_length=40)
+
+
+@app.get("/api/cohorts")
+def cohort_dashboard(user: str = Depends(require_user)) -> dict[str, Any]:
+    return cohorts.dashboard(_cohort_store(), user, engine.cohort_cutoff())
+
+
+@app.post("/api/cohorts/groups")
+def cohort_create_group(body: CreateGroupBody, user: str = Depends(require_user)) -> dict:
+    return cohorts.create_group(_cohort_store(), user, body.organization_id, body.name)
+
+
+@app.get("/api/cohorts/groups/{group_id}/stats")
+def cohort_stats(group_id: str, user: str = Depends(require_user)) -> dict:
+    return cohorts.stats(_cohort_store(), group_id, user)
+
+
+@app.post("/api/cohorts/groups/{group_id}/invite")
+def cohort_create_invite(group_id: str, body: CohortInviteBody, user: str = Depends(require_user)) -> dict:
+    return cohorts.create_invite(_cohort_store(), group_id, user, body.days, body.max_uses)
+
+
+@app.delete("/api/cohorts/groups/{group_id}/invite")
+def cohort_revoke_invite(group_id: str, user: str = Depends(require_user)) -> dict:
+    cohorts.revoke_invite(_cohort_store(), group_id, user)
+    return {"ok": True}
+
+
+@app.post("/api/cohorts/join", dependencies=[Depends(heavy_limit)])
+def cohort_join(body: JoinCohortBody, user: str = Depends(require_user)) -> dict:
+    return cohorts.join(_cohort_store(), user, body.code, body.share_aggregates)
+
+
+@app.delete("/api/cohorts/groups/{group_id}/membership")
+def cohort_leave(group_id: str, user: str = Depends(require_user)) -> dict:
+    cohorts.leave(_cohort_store(), group_id, user)
+    return {"ok": True}
+
+
+@app.post("/api/cohorts/groups/{group_id}/assignments")
+def cohort_assign(group_id: str, body: CohortAssignmentBody, user: str = Depends(require_user)) -> dict:
+    return cohorts.assign(_cohort_store(), group_id, user, body.title, body.plan_id)
+
+
+@app.post("/api/cohorts/assignments/{assignment_id}/start")
+def cohort_start(assignment_id: str, request: Request, user: str = Depends(require_user)) -> dict:
+    _cohort_store()
+    return engine.open_assigned_training(
+        user, assignment_id, before_create=lambda: new_interview_limit(request, user)
+    )
 
 
 _ADMINS = {
@@ -605,6 +695,12 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 @app.get("/")
 def index() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/cohorts")
+def cohort_page() -> FileResponse:
+    _cohort_store()
+    return FileResponse(STATIC_DIR / "cohorts.html")
 
 
 @app.get("/b2b")
