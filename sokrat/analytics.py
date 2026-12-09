@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import statistics
 from collections import Counter
 from pathlib import Path
@@ -16,17 +15,15 @@ from typing import Any
 
 from .analyzer import DIMENSION_LABELS
 from .config import DATA_DIR, SESSIONS_DIR
+from .history import iter_session_payloads
+from .storage import SQLiteStore
 
 _BUCKETS = ((0, 40, "до 40%"), (40, 65, "40–64%"), (65, 80, "65–79%"), (80, 101, "80% и выше"))
 
 
-def _iter_sessions(sessions_dir: Path):
-    for path in sorted(sessions_dir.glob("*.json")):
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if isinstance(data, dict) and isinstance(data.get("summary"), dict):
+def _iter_sessions(sessions_dir: Path, storage: SQLiteStore | None):
+    for data in iter_session_payloads(sessions_dir, storage=storage):
+        if isinstance(data.get("summary"), dict):
             if data["summary"].get("counted_count") == 0:
                 continue
             if data["summary"].get("percentage") is None:
@@ -34,8 +31,11 @@ def _iter_sessions(sessions_dir: Path):
             yield data
 
 
-def aggregate(sessions_dir: Path | None = None, role: str | None = None) -> dict[str, Any]:
-    sessions = list(_iter_sessions(sessions_dir or SESSIONS_DIR))
+def aggregate(
+    sessions_dir: Path | None = None, role: str | None = None, *,
+    storage: SQLiteStore | None = None,
+) -> dict[str, Any]:
+    sessions = list(_iter_sessions(sessions_dir or SESSIONS_DIR, storage))
     if role:
         wanted = role.strip().lower()
         sessions = [s for s in sessions if str(s.get("role", "")).strip().lower() == wanted]

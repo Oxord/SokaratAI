@@ -7,6 +7,7 @@ import hmac
 import os
 import secrets
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from sokrat.config import DATA_DIR
@@ -41,26 +42,42 @@ def _sign(payload: str) -> str:
     return hmac.new(_SECRET, payload.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
-def make_token(username: str, days: int = SESSION_DAYS) -> str:
+def _account_tag(username: str, salt: str) -> str:
+    return _sign(f"sqlite-account|{username}|{salt}")
+
+
+def make_token(username: str, days: int = SESSION_DAYS, *, salt: str | None = None) -> str:
     expires = int(time.time()) + days * 86400
-    payload = base64.urlsafe_b64encode(f"{username}|{expires}".encode("utf-8")).decode("ascii")
+    claims = f"{username}|{expires}"
+    if salt is not None:
+        claims += "|" + _account_tag(username, salt)
+    payload = base64.urlsafe_b64encode(claims.encode("utf-8")).decode("ascii")
     return f"{payload}.{_sign(payload)}"
 
 
-def read_token(token: str | None) -> str | None:
-    """Возвращает логин, если подпись верна и срок не истёк."""
+def read_token(
+    token: str | None, *, account: Callable[[str], dict[str, str] | None] | None = None
+) -> str | None:
+    """Проверяет подпись, срок и поколение учётной записи в SQLite."""
     if not token or "." not in token:
         return None
     payload, signature = token.rsplit(".", 1)
     if not hmac.compare_digest(_sign(payload), signature):
         return None
     try:
-        username, expires = base64.urlsafe_b64decode(payload.encode("ascii")).decode("utf-8").rsplit("|", 1)
-        if int(expires) < time.time():
+        fields = base64.urlsafe_b64decode(payload.encode("ascii")).decode("utf-8").split("|")
+        if len(fields) != (3 if account is not None else 2):
+            return None
+        username, expires = fields[:2]
+        if not username or int(expires) < time.time():
             return None
     except (ValueError, UnicodeDecodeError):
         return None
-    return username or None
+    if account is not None:
+        record = account(username)
+        if record is None or not hmac.compare_digest(_account_tag(username, record["salt"]), fields[2]):
+            return None
+    return username
 
 
 class LoginThrottle:

@@ -7,6 +7,7 @@ certs
 data/sessions
 data/users.json
 data/.secret
+data/storage
 sokrat/data
 agents
 commands

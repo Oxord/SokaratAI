@@ -13,3 +13,4 @@ data/sessions/
 *.egg-info/
 data/users.json
 data/.secret
+data/storage/

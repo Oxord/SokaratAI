@@ -15,6 +15,7 @@ import threading
 from pathlib import Path
 
 from .config import DATA_DIR
+from .storage import SQLiteStore
 
 USERS_PATH: Path = Path(os.getenv("USERS_PATH") or DATA_DIR / "users.json")
 _PBKDF2_ROUNDS = 200_000
@@ -87,36 +88,64 @@ def validate_credentials(username: str, password: str) -> str | None:
     return None
 
 
-def register(username: str, password: str, *, path: Path | None = None) -> bool:
+def register(
+    username: str, password: str, *, path: Path | None = None,
+    storage: SQLiteStore | None = None,
+) -> bool:
     """Создаёт пользователя. False, если логин уже занят."""
+    return register_with_salt(username, password, path=path, storage=storage) is not None
+
+
+def register_with_salt(
+    username: str, password: str, *, path: Path | None = None,
+    storage: SQLiteStore | None = None,
+) -> str | None:
+    """Возвращает соль именно той учётной записи, которую создал запрос."""
     store = path or USERS_PATH
     name = (username or "").strip().lower()
+    salt = secrets.token_bytes(16)
+    value = salt.hex()
+    if storage is not None:
+        return value if storage.register(name, value, _hash(password, salt)) else None
     with _lock:
         users = _load(store)
         if name in users:
-            return False
-        salt = secrets.token_bytes(16)
-        users[name] = {"salt": salt.hex(), "hash": _hash(password, salt)}
+            return None
+        users[name] = {"salt": value, "hash": _hash(password, salt)}
         _save(store, users)
-    return True
+    return value
 
 
-def verify(username: str, password: str, *, path: Path | None = None) -> bool:
+def verify(
+    username: str, password: str, *, path: Path | None = None,
+    storage: SQLiteStore | None = None,
+) -> bool:
     """Проверяет пароль существующего пользователя (без авто-регистрации)."""
+    return verify_with_salt(username, password, path=path, storage=storage) is not None
+
+
+def verify_with_salt(
+    username: str, password: str, *, path: Path | None = None,
+    storage: SQLiteStore | None = None,
+) -> str | None:
+    """Возвращает соль той записи, с которой сверялся пароль."""
     store = path or USERS_PATH
     name = (username or "").strip().lower()
-    with _lock:
-        record = _load(store).get(name)
+    if storage is not None:
+        record = storage.account(name)
+    else:
+        with _lock:
+            record = _load(store).get(name)
     if not record:
         # Выравниваем время ответа, чтобы не раскрывать существование логина.
         _hash(password or "", b"\x00" * 16)
-        return False
+        return None
     try:
         salt = bytes.fromhex(record["salt"])
         expected = record["hash"]
     except (KeyError, ValueError):
-        return False
-    return hmac.compare_digest(_hash(password or "", salt), expected)
+        return None
+    return record["salt"] if hmac.compare_digest(_hash(password or "", salt), expected) else None
 
 
 def delete(username: str, *, path: Path | None = None) -> bool:

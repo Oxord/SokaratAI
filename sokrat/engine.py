@@ -7,13 +7,17 @@
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
+import os
 import threading
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from datetime import datetime, timezone
-from typing import Any
+from pathlib import Path
+from typing import Any, Callable
 
 from .analyzer import DIMENSION_LABELS, analyze_answer_llm, filter_skills_touched
 from .company_profile import CompanyProfile, build_company_profile
@@ -57,6 +61,7 @@ from .resume_parser import ResumeProfile, extract_resume_text, parse_resume
 from .role_classifier import classify_role
 from .star_analysis import aggregate_star, analyze_star, is_behavioral
 from .study_plan import build_study_plan, collect_focus_areas
+from .storage import SQLiteStore
 from .summary_builder import compute_summary
 from .vacancy_parser import VacancyContext, extract_vacancy_context
 
@@ -70,6 +75,10 @@ _REPORT_QUESTION_CHARS = 400
 
 class EngineError(RuntimeError):
     """Ошибка, понятная пользователю (показывается в интерфейсе как есть)."""
+
+
+class InterviewConflict(EngineError):
+    """Интервью изменилось между чтением и сохранением."""
 
 
 @dataclass
@@ -104,6 +113,7 @@ class Interview:
     max_q: int = 0
     clarifications_used: int = 0
     pending_dont_know: bool = False
+    ready_to_finish: bool = False
     question_started_at: float | None = None
     started_at_iso: str = ""
 
@@ -111,23 +121,64 @@ class Interview:
     focus_areas: list[str] = field(default_factory=list)
     practice_task: PracticeTask | None = None
     lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+    revision: int | None = None
+
+
+_SNAPSHOT_VERSION = 1
+_NESTED_FIELDS = {
+    "vacancy": VacancyContext, "company": CompanyProfile, "resume": ResumeProfile,
+    "gaps": GapAnalysis, "practice_task": PracticeTask,
+}
+
+
+def _snapshot(iv: Interview) -> dict[str, Any]:
+    data: dict[str, Any] = {"snapshot_version": _SNAPSHOT_VERSION}
+    for member in fields(iv):
+        if member.name in {"lock", "revision"}:
+            continue
+        value = getattr(iv, member.name)
+        if is_dataclass(value):
+            value = asdict(value)
+            value.pop("source_text", None)  # Полные исходники не входят в снимок.
+        data[member.name] = value
+    return data
+
+
+def _restore_iv(revision: int, data: dict[str, Any]) -> Interview:
+    if data.pop("snapshot_version", None) != _SNAPSHOT_VERSION:
+        raise EngineError("Версия сохранённого интервью не поддерживается.")
+    for name, constructor in _NESTED_FIELDS.items():
+        if data.get(name) is not None:
+            data[name] = constructor(**data[name])
+    return Interview(**data, revision=revision)
 
 
 class Engine:
-    def __init__(self) -> None:
+    def __init__(self, storage: SQLiteStore | None = None) -> None:
+        self.storage = storage
         self._sessions: dict[str, Interview] = {}
         self._guard = threading.Lock()
 
     # ── жизненный цикл ──────────────────────────────────────────────────────
 
     def create(self, user_id: str = "") -> Interview:
-        self._evict_expired()
         iv = Interview(id=str(uuid.uuid4()), user_id=user_id)
+        if self.storage is not None:
+            if not self.storage.create(_snapshot(iv), time.time() - _SESSION_TTL_SECONDS):
+                raise EngineError("Аккаунт недоступен — войди снова.")
+            iv.revision = 1
+            return iv
+        self._evict_expired()
         with self._guard:
             self._sessions[iv.id] = iv
         return iv
 
     def get(self, interview_id: str, user_id: str = "") -> Interview:
+        if self.storage is not None:
+            row = self.storage.load(interview_id, user_id, time.time() - _SESSION_TTL_SECONDS)
+            if row is None:
+                raise EngineError("Сессия не найдена или истекла — начните заново.")
+            return _restore_iv(*row)
         with self._guard:
             iv = self._sessions.get(interview_id)
         if iv is None:
@@ -136,6 +187,77 @@ class Engine:
             raise EngineError("Нет доступа к этой сессии.")
         iv.touched_at = time.time()
         return iv
+
+    def active(self, user_id: str) -> list[dict[str, Any]]:
+        if self.storage is not None:
+            records = self.storage.active(user_id, time.time() - _SESSION_TTL_SECONDS)
+            return [
+                {"id": r["id"], "role": r["role"], "level": r["level"],
+                 "answered": len(r["answers"]), "started": r["created_at"]}
+                for r in records
+            ]
+        with self._guard:
+            live = list(self._sessions.values())
+        return [
+            {"id": iv.id, "role": iv.role, "level": iv.level,
+             "answered": len(iv.answers), "started": iv.created_at}
+            for iv in sorted(live, key=lambda item: item.touched_at, reverse=True)
+            if iv.user_id == user_id and iv.step == "interview"
+        ][:3]
+
+    def change(
+        self,
+        interview_id: str,
+        user_id: str,
+        operation: Callable[..., dict[str, Any]],
+        *args: Any,
+        revision: int | None = None,
+    ) -> dict[str, Any]:
+        iv = self.get(interview_id, user_id)
+        storage = self.storage
+        if storage is None:
+            return operation(iv, *args)
+        previous = iv.revision
+        assert previous is not None
+        is_turn = operation in (self.answer, self.skip)
+        fingerprint = None
+        if is_turn:
+            if revision is None:
+                raise InterviewConflict("Обнови страницу, чтобы отправить ответ на текущий вопрос.")
+            fingerprint = hashlib.sha256(
+                json.dumps([operation.__name__, *args], ensure_ascii=False).encode("utf-8")
+            ).hexdigest()
+            if revision != previous:
+                return self._replay(interview_id, user_id, revision, fingerprint)
+        if operation == self.finish and iv.step == "finished":
+            return self.report_view(iv)
+
+        result = operation(iv, *args)
+        iv.touched_at = time.time()
+        iv.revision = previous + 1
+        result["revision"] = iv.revision
+        if isinstance(result.get("question"), dict):
+            result["question"]["revision"] = iv.revision
+        if storage.save(
+            _snapshot(iv), previous,
+            reply=(fingerprint, result) if fingerprint is not None else None,
+            report=self._report_payload(iv) if operation == self.finish else None,
+        ):
+            return result
+        if fingerprint is not None:
+            return self._replay(interview_id, user_id, previous, fingerprint)
+        if operation == self.finish:
+            stored = self.get(interview_id, user_id)
+            if stored.step == "finished":
+                return self.report_view(stored)
+        raise InterviewConflict("Интервью изменилось. Обнови страницу и повтори действие.")
+
+    def _replay(self, interview_id: str, user: str, revision: int, fingerprint: str) -> dict:
+        assert self.storage is not None
+        existing = self.storage.reply(interview_id, user, revision)
+        if existing is not None and existing[0] == fingerprint:
+            return existing[1]
+        raise InterviewConflict("На этой версии вопроса уже есть изменение. Обнови интервью.")
 
     def _evict_expired(self) -> None:
         cutoff = time.time() - _SESSION_TTL_SECONDS
@@ -281,6 +403,7 @@ class Engine:
         iv.answers, iv.scores = [], []
         iv.clarifications_used = 0
         iv.pending_dont_know = False
+        iv.ready_to_finish = False
         iv.started_at_iso = datetime.now(timezone.utc).isoformat()
         iv.step = "interview"
         iv.question_started_at = time.time()
@@ -288,6 +411,8 @@ class Engine:
 
     def current_question(self, iv: Interview) -> dict[str, Any]:
         """Текущее состояние для восстановления страницы интервью после перезагрузки."""
+        if iv.step == "interview" and iv.ready_to_finish:
+            return {"finished": True, "report_pending": True, "question": None}
         if iv.step == "interview" and iv.question_num < len(iv.questions):
             return {"finished": False, "question": self._question_view(iv)}
         if iv.step == "finished" or (iv.step == "interview" and iv.question_num >= len(iv.questions)):
@@ -295,19 +420,24 @@ class Engine:
         raise EngineError("Интервью ещё не начато.")
 
     def answer(self, iv: Interview, text: str) -> dict[str, Any]:
-        self._require_step(iv, "interview")
         answer_text = (text or "").strip()
         if not answer_text:
             raise EngineError("Напиши ответ или нажми «Пропустить».")
         answer_text = answer_text[:_MAX_ANSWER_CHARS]
         with iv.lock:
+            self._require_open_question(iv)
             return self._answer_locked(iv, answer_text)
 
     def skip(self, iv: Interview) -> dict[str, Any]:
-        self._require_step(iv, "interview")
         with iv.lock:
+            self._require_open_question(iv)
             question = iv.questions[iv.question_num]
             return self._record(iv, question, "(пропущено)", None, 0, "skip")
+
+    def _require_open_question(self, iv: Interview) -> None:
+        self._require_step(iv, "interview")
+        if iv.ready_to_finish or iv.question_num >= len(iv.questions):
+            raise EngineError("Все вопросы пройдены. Заверши интервью, чтобы получить отчёт.")
 
     def _answer_locked(self, iv: Interview, answer_text: str) -> dict[str, Any]:
         question = iv.questions[iv.question_num]
@@ -414,6 +544,7 @@ class Engine:
         finished = should_stop_interview(
             iv.question_num, iv.min_q, iv.max_q, iv.scores, iv.required_skills
         ) or iv.question_num >= len(iv.questions)
+        iv.ready_to_finish = finished
         next_question = None
         if not finished:
             iv.question_started_at = time.time()
@@ -439,11 +570,12 @@ class Engine:
 
     def _generation_context(self, iv: Interview) -> dict[str, Any]:
         repeat = ""
+        topics = []
         try:
-            topics = recent_weak_topics(iv.role, iv.user_id)
+            if iv.user_id or self.storage is None:
+                topics = recent_weak_topics(iv.role, iv.user_id, storage=self.storage)
         except Exception:
             log.exception("weak topics lookup failed (best-effort, ignored)")
-            topics = []
         if topics:
             lines = "\n".join(f"- {t}" for t in topics)
             repeat = (
@@ -475,7 +607,7 @@ class Engine:
 
     def _question_view(self, iv: Interview) -> dict[str, Any]:
         q = iv.questions[iv.question_num]
-        return {
+        view = {
             "number": iv.question_num + 1,
             "max": iv.max_q,
             "min": iv.min_q,
@@ -484,6 +616,9 @@ class Engine:
             "time_limit": STRESS_TIME_LIMIT_SEC if iv.stress else None,
             "clarifications_allowed": not iv.stress,
         }
+        if iv.revision is not None:
+            view["revision"] = iv.revision
+        return view
 
     # ── итоги ───────────────────────────────────────────────────────────────
 
@@ -514,23 +649,27 @@ class Engine:
                     log.exception("resource generation failed (best-effort, ignored)")
             summary["resources"] = resources
             summary["star"] = aggregate_star(iv.scores)
+            summary["dynamics"] = None
             try:
-                summary["dynamics"] = build_dynamics(
-                    summary, iv.role, iv.id, None, iv.user_id
-                )
+                if iv.user_id or self.storage is None:
+                    summary["dynamics"] = build_dynamics(
+                        summary, iv.role, iv.id, None, iv.user_id, storage=self.storage,
+                    )
             except Exception:
                 log.exception("dynamics build failed (best-effort, ignored)")
-                summary["dynamics"] = None
             if iv.vacancy or iv.gaps:
                 summary["readiness"] = compute_readiness(summary, iv.gaps)
             iv.summary = summary
             iv.focus_areas = collect_focus_areas(
                 summary, iv.gaps.to_dict() if iv.gaps else None, weak_topics
             )
-            self._persist(iv)
+            if self.storage is None:
+                result = save_session_node(self._report_payload(iv))  # type: ignore[arg-type]
+                if not result.get("saved_path"):
+                    log.error("session save failed: %s", result.get("errors"))
         return self.report_view(iv)
 
-    def _persist(self, iv: Interview) -> None:
+    def _report_payload(self, iv: Interview) -> dict[str, Any]:
         state = {
             "session_id": iv.id,
             "user_id": iv.user_id,
@@ -564,9 +703,7 @@ class Engine:
             state["resume_profile"] = iv.resume.to_dict()
         if iv.gaps:
             state["gap_analysis"] = iv.gaps.to_dict()
-        result = save_session_node(state)  # type: ignore[arg-type]
-        if not result.get("saved_path"):
-            log.error("session save failed: %s", result.get("errors"))
+        return state
 
     def report_view(self, iv: Interview) -> dict[str, Any]:
         if iv.summary is None:
@@ -574,7 +711,7 @@ class Engine:
         other: list[dict[str, Any]] = []
         if iv.vacancy and iv.vacancy.company and iv.user_id:
             try:
-                other = other_vacancies(iv.user_id, iv.vacancy.company, iv.id)
+                other = other_vacancies(iv.user_id, iv.vacancy.company, iv.id, storage=self.storage)
             except Exception:
                 log.exception("other vacancies lookup failed (best-effort, ignored)")
         data = {
@@ -835,7 +972,8 @@ def report_markdown(view: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-engine = Engine()
+_storage_path = os.getenv("SOKRAT_STORAGE_PATH")
+engine = Engine(SQLiteStore(Path(_storage_path)) if _storage_path else None)
 
 __all__ = [
     "Engine",

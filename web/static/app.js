@@ -527,9 +527,19 @@
       loading('Открываю интервью…');
       try {
         const res = await api(`/api/interviews/${id}/question`);
-        if (res.finished) { location.hash = `#/report/${id}`; return; }
+        if (res.finished) {
+          if (res.report_pending) await api(`/api/interviews/${id}/finish`, { method: 'POST' });
+          location.hash = `#/report/${id}`;
+          return;
+        }
         q = res.question;
-      } catch (e) { toast(e.message, true); location.hash = '#/new'; return; }
+      } catch (e) {
+        page(h('div', { class: 'container narrow' },
+          h('p', { role: 'alert' }, e.message),
+          h('button', { class: 'btn btn-primary', onclick: () => interviewPage(id) }, 'Повторить'),
+          h('a', { class: 'btn btn-ghost', href: '#/new' }, 'Новое интервью')));
+        return;
+      }
     }
     delete S.first[id];
 
@@ -586,7 +596,9 @@
     }
 
     function addUser(text) {
-      thread.append(h('div', { class: 'msg user' }, h('div', { class: 'bubble-msg' }, text)));
+      const message = h('div', { class: 'msg user' }, h('div', { class: 'bubble-msg' }, text));
+      thread.append(message);
+      return message;
     }
     function addBot(...kids) {
       thread.append(h('div', { class: 'msg' },
@@ -597,16 +609,26 @@
     async function finishAndGo() {
       stopTimer();
       composer.remove();
-      thread.append(h('div', { class: 'msg' }, h('div', { class: 'bubble-msg' },
-        h('span', { class: 'spinner' }), ' Интервью завершено. Формирую отчёт, подбираю материалы…')));
+      const status = h('div', { class: 'bubble-msg' },
+        h('span', { class: 'spinner' }), ' Интервью завершено. Формирую отчёт, подбираю материалы…');
+      const message = h('div', { class: 'msg' }, status);
+      thread.append(message);
       scrollDown();
       try {
         await api(`/api/interviews/${id}/finish`, { method: 'POST' });
         location.hash = `#/report/${id}`;
-      } catch (e) { toast(e.message, true); }
+      } catch (e) {
+        status.replaceChildren(
+          h('p', { role: 'alert' }, e.message),
+          h('button', { class: 'btn btn-primary', onclick: () => {
+            message.remove();
+            finishAndGo();
+          } }, 'Повторить формирование отчёта'));
+      }
     }
 
     function handleResult(res) {
+      if (Number.isInteger(res.revision)) current.revision = res.revision;
       if (res.kind === 'clarification') {
         addBot(h('p', { style: 'margin:0 0 6px' }, res.feedback), res.explanation ? h('p', { style: 'margin:0' }, res.explanation) : null);
       } else if (res.kind === 'dont_know') {
@@ -624,17 +646,19 @@
     async function send(text, skip) {
       if (busy) return;
       if (!skip && !text.trim()) { toast('Напиши ответ или нажми «Пропустить»', true); return; }
-      addUser(skip ? '⏭ Пропустить вопрос' : text.trim());
-      ta.value = '';
+      const message = addUser(skip ? '⏭ Пропустить вопрос' : text.trim());
       setBusy(true);
       const typing = h('div', { class: 'msg' }, h('div', { class: 'bubble-msg' }, h('span', { class: 'typing' }, h('i'), h('i'), h('i'))));
       thread.append(typing);
       scrollDown();
       try {
-        const res = await api(`/api/interviews/${id}/${skip ? 'skip' : 'answer'}`, skip ? { method: 'POST' } : { method: 'POST', json: { text } });
+        const json = skip ? { revision: current.revision } : { text, revision: current.revision };
+        const res = await api(`/api/interviews/${id}/${skip ? 'skip' : 'answer'}`, { method: 'POST', json });
+        ta.value = '';
         typing.remove();
         handleResult(res);
       } catch (e) {
+        message.remove();
         typing.remove();
         toast(e.message, true);
       } finally { setBusy(false); if (!ta.disabled) ta.focus(); }

@@ -18,13 +18,15 @@ from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, Up
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from sokrat.analytics import aggregate as analytics_aggregate
 from sokrat.config import SESSIONS_DIR
-from sokrat.feedback import save_feedback, summary as feedback_summary
+from sokrat.feedback import delete_user_feedback, save_feedback, summary as feedback_summary
 from sokrat.engine import (
     PRESET_ROLES,
     EngineError,
+    InterviewConflict,
     build_report_view,
     engine,
     report_markdown,
@@ -49,7 +51,7 @@ from sokrat.ratelimit import (
     limiter,
 )
 from sokrat.stt import SaluteSpeechError, get_stt_client, tts_enabled
-from sokrat.users import register, validate_credentials, verify
+from sokrat.users import register_with_salt, validate_credentials, verify_with_salt
 from web.auth import COOKIE_NAME, SESSION_DAYS, LoginThrottle, make_token, read_token
 
 log = logging.getLogger("sokrat.web")
@@ -90,7 +92,7 @@ async def security_headers(request: Request, call_next):
 
 @app.exception_handler(EngineError)
 async def engine_error_handler(_: Request, exc: EngineError):
-    return JSONResponse({"error": str(exc)}, status_code=400)
+    return JSONResponse({"error": str(exc)}, status_code=409 if isinstance(exc, InterviewConflict) else 400)
 
 
 @app.exception_handler(HTTPException)
@@ -107,7 +109,10 @@ async def unhandled_error_handler(_: Request, exc: Exception):
 
 
 def current_user(request: Request) -> str:
-    return read_token(request.cookies.get(COOKIE_NAME)) or ""
+    storage = engine.storage
+    return read_token(
+        request.cookies.get(COOKIE_NAME), account=storage.account if storage is not None else None
+    ) or ""
 
 
 def require_user(user: str = Depends(current_user)) -> str:
@@ -116,10 +121,10 @@ def require_user(user: str = Depends(current_user)) -> str:
     return user
 
 
-def _set_cookie(response: Response, username: str) -> None:
+def _set_cookie(response: Response, username: str, salt: str) -> None:
     response.set_cookie(
         COOKIE_NAME,
-        make_token(username),
+        make_token(username, salt=salt if engine.storage is not None else None),
         max_age=SESSION_DAYS * 86400,
         httponly=True,
         samesite="lax",
@@ -189,10 +194,13 @@ def auth_register(body: Credentials, response: Response) -> dict[str, Any]:
     error = validate_credentials(body.username, body.password)
     if error:
         raise HTTPException(status_code=400, detail=error)
-    if not register(body.username, body.password):
-        raise HTTPException(status_code=409, detail="Такой логин уже занят.")
     name = body.username.strip().lower()
-    _set_cookie(response, name)
+    if engine.storage is not None and name in _ADMINS:
+        raise HTTPException(status_code=409, detail="Этот логин недоступен для регистрации.")
+    salt = register_with_salt(body.username, body.password, storage=engine.storage)
+    if salt is None:
+        raise HTTPException(status_code=409, detail="Такой логин уже занят.")
+    _set_cookie(response, name, salt)
     return {"user": name}
 
 
@@ -204,11 +212,12 @@ def auth_login(body: Credentials, request: Request, response: Response) -> dict[
         raise HTTPException(
             status_code=429, detail="Слишком много попыток. Подожди пару минут."
         )
-    if not verify(name, body.password):
+    salt = verify_with_salt(name, body.password, storage=engine.storage)
+    if salt is None:
         _throttle.fail(key)
         raise HTTPException(status_code=401, detail="Неверный логин или пароль.")
     _throttle.reset(key)
-    _set_cookie(response, name)
+    _set_cookie(response, name, salt)
     return {"user": name}
 
 
@@ -239,7 +248,11 @@ class ParamsBody(BaseModel):
     skills: str | list[str] | None = None
 
 
-class AnswerBody(BaseModel):
+class TurnBody(BaseModel):
+    revision: int | None = Field(default=None, ge=1)
+
+
+class AnswerBody(TurnBody):
     text: str = Field(max_length=20000)
 
 
@@ -263,20 +276,8 @@ def create_interview(user: str = Depends(current_user)) -> dict[str, Any]:
 
 @app.get("/api/interviews/active")
 def active_interviews(user: str = Depends(require_user)) -> list[dict[str, Any]]:
-    """Незавершённые интервью пользователя в памяти сервера — чтобы продолжить после закрытия вкладки."""
-    with engine._guard:
-        live = list(engine._sessions.values())
-    return [
-        {
-            "id": iv.id,
-            "role": iv.role,
-            "level": iv.level,
-            "answered": len(iv.answers),
-            "started": iv.created_at,
-        }
-        for iv in sorted(live, key=lambda i: i.touched_at, reverse=True)
-        if iv.user_id == user and iv.step == "interview"
-    ][:3]
+    """Незавершённые интервью пользователя."""
+    return engine.active(user)
 
 
 @app.get("/api/interviews/{interview_id}")
@@ -287,12 +288,12 @@ def get_interview(interview_id: str, user: str = Depends(current_user)) -> dict[
 
 @app.post("/api/interviews/{interview_id}/role")
 def set_role(interview_id: str, body: RoleBody, user: str = Depends(current_user)):
-    return engine.set_role(engine.get(interview_id, user), body.role, body.custom)
+    return engine.change(interview_id, user, engine.set_role, body.role, body.custom)
 
 
 @app.post("/api/interviews/{interview_id}/vacancy")
 def load_vacancy(interview_id: str, body: VacancyBody, user: str = Depends(current_user)):
-    return engine.load_vacancy(engine.get(interview_id, user), body.text)
+    return engine.change(interview_id, user, engine.load_vacancy, body.text)
 
 
 @app.post("/api/interviews/{interview_id}/resume", dependencies=[Depends(heavy_limit)])
@@ -301,7 +302,7 @@ async def upload_resume(
     file: UploadFile = File(...),
     user: str = Depends(current_user),
 ):
-    iv = engine.get(interview_id, user)
+    await run_in_threadpool(engine.get, interview_id, user)
     suffix = Path(file.filename or "").suffix.lower()
     if suffix not in (".pdf", ".docx", ".txt", ".md"):
         raise HTTPException(status_code=400, detail="Поддерживаются PDF, DOCX и TXT.")
@@ -313,27 +314,25 @@ async def upload_resume(
         tmp_path = tmp.name
     try:
         # Разбор блокирующий (LLM) — уводим из event loop.
-        from starlette.concurrency import run_in_threadpool
-
-        return await run_in_threadpool(engine.load_resume, iv, tmp_path)
+        return await run_in_threadpool(engine.change, interview_id, user, engine.load_resume, tmp_path)
     finally:
         Path(tmp_path).unlink(missing_ok=True)
 
 
 @app.delete("/api/interviews/{interview_id}/resume")
 def delete_resume(interview_id: str, user: str = Depends(current_user)):
-    return engine.clear_resume(engine.get(interview_id, user))
+    return engine.change(interview_id, user, engine.clear_resume)
 
 
 @app.post("/api/interviews/{interview_id}/params")
 def set_params(interview_id: str, body: ParamsBody, user: str = Depends(current_user)):
     params = body.model_dump(exclude_none=True)
-    return engine.set_params(engine.get(interview_id, user), params)
+    return engine.change(interview_id, user, engine.set_params, params)
 
 
 @app.post("/api/interviews/{interview_id}/start")
 def start_interview(interview_id: str, user: str = Depends(current_user)):
-    return engine.start(engine.get(interview_id, user))
+    return engine.change(interview_id, user, engine.start)
 
 
 # ── интервью: ход ────────────────────────────────────────────────────────────
@@ -345,17 +344,17 @@ def current_question(interview_id: str, user: str = Depends(current_user)):
 
 @app.post("/api/interviews/{interview_id}/answer", dependencies=[Depends(heavy_limit)])
 def answer(interview_id: str, body: AnswerBody, user: str = Depends(current_user)):
-    return engine.answer(engine.get(interview_id, user), body.text)
+    return engine.change(interview_id, user, engine.answer, body.text, revision=body.revision)
 
 
 @app.post("/api/interviews/{interview_id}/skip")
-def skip(interview_id: str, user: str = Depends(current_user)):
-    return engine.skip(engine.get(interview_id, user))
+def skip(interview_id: str, body: TurnBody | None = None, user: str = Depends(current_user)):
+    return engine.change(interview_id, user, engine.skip, revision=body.revision if body else None)
 
 
 @app.post("/api/interviews/{interview_id}/finish")
 def finish(interview_id: str, user: str = Depends(current_user)):
-    return engine.finish(engine.get(interview_id, user))
+    return engine.change(interview_id, user, engine.finish)
 
 
 @app.get("/api/interviews/{interview_id}/report")
@@ -382,7 +381,7 @@ def plan(interview_id: str, body: PlanBody, user: str = Depends(current_user)):
 
 @app.post("/api/interviews/{interview_id}/practice", dependencies=[Depends(heavy_limit)])
 def practice(interview_id: str, body: PracticeBody, user: str = Depends(current_user)):
-    return engine.practice_generate(engine.get(interview_id, user), body.kind)
+    return engine.change(interview_id, user, engine.practice_generate, body.kind)
 
 
 @app.post("/api/interviews/{interview_id}/practice/solution", dependencies=[Depends(heavy_limit)])
@@ -455,7 +454,7 @@ def _legacy_to_state(data: dict[str, Any]) -> dict[str, Any]:
 
 @app.get("/api/cabinet")
 def cabinet(user: str = Depends(require_user)) -> dict[str, Any]:
-    records = [r for r in load_sessions() if r["user_id"] == user]
+    records = [r for r in load_sessions(storage=engine.storage) if r["user_id"] == user]
     records.sort(key=lambda r: r["ts"])
 
     by_role: dict[str, list[dict[str, Any]]] = {}
@@ -475,7 +474,7 @@ def cabinet(user: str = Depends(require_user)) -> dict[str, Any]:
     pcts = [r["percentage"] for r in records]
     weak: list[dict[str, str]] = []
     for role in list(by_role)[:5]:
-        for topic in recent_weak_topics(role, user, limit=3):
+        for topic in recent_weak_topics(role, user, limit=3, storage=engine.storage):
             weak.append({"role": role, "topic": topic})
 
     return {
@@ -508,12 +507,15 @@ def cabinet(user: str = Depends(require_user)) -> dict[str, Any]:
 def saved_session(session_id: str, user: str = Depends(require_user)) -> dict[str, Any]:
     if not _SESSION_ID_RE.match(session_id):
         raise HTTPException(status_code=404, detail="Сессия не найдена.")
-    path = SESSIONS_DIR / f"{session_id}.json"
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        raise HTTPException(status_code=404, detail="Сессия не найдена.") from None
-    if str(data.get("user_id") or "") != user:
+    if engine.storage is not None:
+        data = engine.storage.report(session_id)
+    else:
+        path = SESSIONS_DIR / f"{session_id}.json"
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = None
+    if not isinstance(data, dict) or str(data.get("user_id") or "") != user:
         raise HTTPException(status_code=404, detail="Сессия не найдена.")
     if "qa_pairs" in data and "scores" not in data:
         data = _legacy_to_state(data)
@@ -564,7 +566,7 @@ def admin_analytics(role: str | None = None, user: str = Depends(require_user)) 
     """Групповая аналитика по всем сессиям — B2B-кабинет для вузов и HR. Доступ — SOKRAT_ADMIN_USERS."""
     if user not in _ADMINS:
         raise HTTPException(status_code=404, detail="Не найдено.")
-    return analytics_aggregate(role=role)
+    return analytics_aggregate(role=role, storage=engine.storage)
 
 
 class DeleteDataBody(BaseModel):
@@ -577,13 +579,17 @@ def delete_data(
     body: DeleteDataBody, response: Response, user: str = Depends(require_user)
 ) -> dict[str, Any]:
     """Удаляет сохранённые сессии и отзывы; с delete_account — и аккаунт. Нужен пароль."""
-    if not verify(user, body.password):
+    salt = verify_with_salt(user, body.password, storage=engine.storage)
+    if salt is None:
         raise HTTPException(status_code=403, detail="Неверный пароль.")
-    result = delete_user_data(
-        user,
-        delete_account=body.delete_account,
-        live_sessions=getattr(engine, "_sessions", None),
-    )
+    if engine.storage is not None:
+        removed_feedback = delete_user_feedback(user)
+        sessions, account = engine.storage.delete_user_data(user, body.delete_account, salt=salt)
+        result = {"sessions": sessions, "feedback": removed_feedback, "account": account}
+    else:
+        result = delete_user_data(
+            user, delete_account=body.delete_account, live_sessions=engine._sessions,
+        )
     if result["account"]:
         response.delete_cookie(COOKIE_NAME)
     log.info("user data deleted: %s", {k: v for k, v in result.items()})

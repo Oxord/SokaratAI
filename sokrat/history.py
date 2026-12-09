@@ -9,10 +9,11 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from .analyzer import DIMENSION_LABELS
 from .config import SESSIONS_DIR
+from .storage import SQLiteStore
 
 log = logging.getLogger(__name__)
 
@@ -46,22 +47,35 @@ def _normalize(data: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
-def load_sessions(sessions_dir: Path | None = None) -> list[dict[str, Any]]:
-    """Все пригодные сессии, от старых к новым. Битые файлы пропускаются."""
+def iter_session_payloads(
+    sessions_dir: Path | None = None,
+    *,
+    storage: SQLiteStore | None = None,
+    limit: int | None = None,
+) -> Iterator[dict[str, Any]]:
+    if storage is not None:
+        yield from storage.reports(limit)
+        return
     directory = sessions_dir or SESSIONS_DIR
-    if not directory.is_dir():
-        return []
-    records: list[dict[str, Any]] = []
-    for path in sorted(directory.glob("*.json"))[:_MAX_FILES]:
+    for path in sorted(directory.glob("*.json"))[:limit]:
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             log.debug("skip unreadable session %s", path, exc_info=True)
             continue
         if isinstance(data, dict):
-            record = _normalize(data)
-            if record and record["ts"]:
-                records.append(record)
+            yield data
+
+
+def load_sessions(
+    sessions_dir: Path | None = None, *, storage: SQLiteStore | None = None
+) -> list[dict[str, Any]]:
+    """Все пригодные сессии, от старых к новым. Битые файлы пропускаются."""
+    records: list[dict[str, Any]] = []
+    for data in iter_session_payloads(sessions_dir, storage=storage, limit=_MAX_FILES):
+        record = _normalize(data)
+        if record and record["ts"]:
+            records.append(record)
     records.sort(key=lambda r: r["ts"])
     return records
 
@@ -72,6 +86,8 @@ def build_dynamics(
     session_id: str,
     sessions_dir: Path | None = None,
     user_id: str = "",
+    *,
+    storage: SQLiteStore | None = None,
 ) -> dict[str, Any] | None:
     """Сравнивает текущий результат с прошлыми сессиями по той же роли.
 
@@ -79,7 +95,7 @@ def build_dynamics(
     """
     previous = [
         r
-        for r in load_sessions(sessions_dir)
+        for r in load_sessions(sessions_dir, storage=storage)
         if r["role"].strip().lower() == role.strip().lower()
         and r["session_id"] != session_id
         and r["user_id"] == user_id
@@ -144,24 +160,17 @@ def recent_weak_topics(
     user_id: str = "",
     limit: int = 5,
     sessions_dir: Path | None = None,
+    *,
+    storage: SQLiteStore | None = None,
 ) -> list[str]:
     """Вопросы, на которых пользователь проседал в прошлых сессиях по роли.
 
     Новые сессии (вопросы и оценки по индексам) и прежние (qa_pairs) читаются
     одинаково. Свежие слабые ответы идут первыми, дубли убираются.
     """
-    directory = sessions_dir or SESSIONS_DIR
-    if not directory.is_dir():
-        return []
     wanted = role.strip().lower()
     found: list[tuple[str, str]] = []
-    for path in sorted(directory.glob("*.json"))[:_MAX_FILES]:
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if not isinstance(data, dict):
-            continue
+    for data in iter_session_payloads(sessions_dir, storage=storage, limit=_MAX_FILES):
         if str(data.get("role") or "").strip().lower() != wanted:
             continue
         if str(data.get("user_id") or "") != user_id:
@@ -196,10 +205,12 @@ def other_vacancies(
     current_company: str,
     session_id: str,
     sessions_dir: Path | None = None,
+    *,
+    storage: SQLiteStore | None = None,
 ) -> list[dict[str, Any]]:
     """Последний индекс готовности по другим компаниям пользователя (для сравнения)."""
     latest: dict[str, dict[str, Any]] = {}
-    for r in load_sessions(sessions_dir):
+    for r in load_sessions(sessions_dir, storage=storage):
         if r["user_id"] != user_id or r["session_id"] == session_id:
             continue
         company = r["company"].strip()
