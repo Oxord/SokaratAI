@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from threading import Semaphore
 from types import SimpleNamespace
 
 import pytest
@@ -165,6 +166,16 @@ def test_eval_call_judge_falls_back_to_model_score_on_mismatch():
 
     assert client.calls == 2 and rec["ok"] and rec["points_mismatch"] is True
     assert (rec["score_final"], rec["score_source"]) == (5, "model")
+
+
+def test_eval_call_budget_keeps_first_attempt_and_limits_retries():
+    client = FakeClient("invalid json", "invalid json", "invalid json")
+    retry_slots = Semaphore(1)
+
+    assert not call_judge(client, "m", 0, "p", retry_slots=retry_slots)["ok"]
+    assert client.calls == 2
+    assert not call_judge(client, "m", 0, "p", retry_slots=retry_slots)["ok"]
+    assert client.calls == 3
 
 
 def test_eval_final_score_mismatch_never_uses_code():

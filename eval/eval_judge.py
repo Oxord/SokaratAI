@@ -299,7 +299,7 @@ def _add_usage(totals, usage):
             totals[key] = totals.get(key, 0) + value
 
 
-def call_judge(client, model, temperature, prompt, fixed=None, bonus=None):
+def call_judge(client, model, temperature, prompt, fixed=None, bonus=None, retry_slots=None):
     """Вызов судьи с одним повтором при невалидном ответе, как в проде. Токены суммируются по попыткам.
 
     fixed / bonus — фиксированные и бонусные пункты: несопоставленная разметка тоже повод для повтора.
@@ -307,7 +307,9 @@ def call_judge(client, model, temperature, prompt, fixed=None, bonus=None):
     по обязательным — points_mismatch=True и балл модели.
     """
     rec, usage, parsed, raw, err, mismatched, bonus_only = {}, {}, None, None, None, None, None
-    for _ in range(2):
+    for attempt in range(2):
+        if attempt and retry_slots is not None and not retry_slots.acquire(blocking=False):
+            break
         try:
             resp = client.chat.completions.create(
                 model=model, temperature=temperature,
@@ -351,14 +353,13 @@ def make_client():
     if not api_key:
         sys.exit("Нет LLM_API_KEY / DEEPSEEK_API_KEY (в окружении или .env)")
     base_url = os.getenv("LLM_BASE_URL") or os.getenv("DEEPSEEK_BASE_URL") or DEFAULT_BASE_URL
-    return OpenAI(api_key=api_key, base_url=base_url, timeout=120, max_retries=2)
+    return OpenAI(api_key=api_key, base_url=base_url, timeout=120, max_retries=0)
 
 
 def cmd_run(args):
     check_output_path(args.out)
     data = load_jsonl(args.data)
     template = Path(args.prompt).read_text(encoding="utf-8")
-    client = make_client()
     model = args.model or DEFAULT_MODEL
     prompt_hash = hashlib.sha256(template.encode("utf-8")).hexdigest()[:12]
 
@@ -366,6 +367,15 @@ def cmd_run(args):
     out.parent.mkdir(parents=True, exist_ok=True)
     done = {(r["id"], r["rep"]) for r in load_jsonl(out) if r["tag"] == args.tag} if out.exists() else set()
     tasks = [(it, rep) for it in data for rep in range(args.repeats) if (it["id"], rep) not in done]
+    if not tasks:
+        print("Все запрошенные примеры уже обработаны.")
+        return
+    retry_slots = None
+    if args.max_calls is not None:
+        if args.max_calls < len(tasks):
+            sys.exit(f"Лимит {args.max_calls} вызовов меньше необходимых {len(tasks)} первичных вызовов.")
+        retry_slots = threading.Semaphore(args.max_calls - len(tasks))
+    client = make_client()
     print(f"{len(tasks)} вызовов | тег {args.tag} | модель {model} | промпт {prompt_hash} | t={args.temperature}")
     lock = threading.Lock()
 
@@ -375,7 +385,8 @@ def cmd_run(args):
                "prompt_hash": prompt_hash, "temperature": args.temperature}
         rec.update(call_judge(client, model, args.temperature,
                               build_prompt(template, it, args.persona, args.strip_tag),
-                              fixed=fixed_points_for(template, it), bonus=bonus_points_for(template, it)))
+                              fixed=fixed_points_for(template, it), bonus=bonus_points_for(template, it),
+                              retry_slots=retry_slots))
         rec["latency_s"] = round(time.time() - t0, 2)
         with lock, out.open("a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
@@ -396,7 +407,7 @@ def _answers(recs):
 
 def valid_scores(recs):
     return [r["score_final"] for r in _answers(recs)
-            if isinstance(r.get("score_final"), int) and r["score_final"] >= 1]
+            if type(r.get("score_final")) is int and 0 <= r["score_final"] <= 10]
 
 
 def item_medians(by_id):
@@ -679,9 +690,17 @@ def cmd_report(args):
     if args.md:
         check_output_path(args.md)
     data = {it["id"]: it for it in load_jsonl(args.data)}
+    subset = args.subset
+    if subset == "controls":
+        controls = [it for it in data.values() if it.get("control")]
+        paired = {it.get("pair_id") for it in controls}
+        data = {iid: it for iid, it in data.items() if it.get("control") or iid in paired}
+    elif subset:
+        data = {iid: it for iid, it in data.items() if it.get("split") == subset and not it.get("control")}
     by_tag = defaultdict(lambda: defaultdict(list))
     for r in load_jsonl(args.out):
-        by_tag[r["tag"]][r["id"]].append(r)
+        if not subset or r["id"] in data:
+            by_tag[r["tag"]][r["id"]].append(r)
     mark = "" if args.labels_verified else UNVERIFIED
     body, meds, summaries = [], {}, []
     for tag, by_id in by_tag.items():
@@ -722,6 +741,7 @@ def main():
     r.add_argument("--model", help=f"по умолчанию {DEFAULT_MODEL}")
     r.add_argument("--temperature", type=float, default=0.3)
     r.add_argument("--repeats", type=int, default=5)
+    r.add_argument("--max-calls", type=int, help="потолок внешних вызовов для этого запуска, включая повторы после ошибок")
     r.add_argument("--workers", type=int, default=4)
     r.add_argument("--persona", default=DEFAULT_PERSONA, help="строка persona_style, как её собирает engine.py")
     r.add_argument("--strip-tag", action="store_true", help="вырезать тег candidate_answer, как прод (strip_answer_tags)")
@@ -730,6 +750,8 @@ def main():
     rep.add_argument("--data", default=str(LOCAL_EVAL_DIR / "golden.jsonl"))
     rep.add_argument("--out", default=str(LOCAL_EVAL_DIR / "runs.jsonl"))
     rep.add_argument("--md", default=str(LOCAL_EVAL_DIR / "report.md"))
+    rep.add_argument("--subset", choices=("development", "holdout", "controls"),
+                     help="для controls включает контрольные ответы и их исходные пары")
     rep.add_argument("--labels-verified", action="store_true",
                      help="human_scores — настоящая разметка (иначе метрики с людьми помечаются как предварительные)")
     rep.set_defaults(func=cmd_report)

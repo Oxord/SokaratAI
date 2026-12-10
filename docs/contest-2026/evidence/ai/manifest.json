@@ -1,0 +1,42 @@
+{
+  "status": "pending_human_labels_and_model_runs",
+  "prepared_date": "2026-12-10",
+  "baseline_revision": "efce12b549988d9306bbab2453736ec16d3b44b8",
+  "candidate_analyzer_revision": "02239fd03d89ef22cf49bc0aaac3e337c7054be4",
+  "analyzer_v2_source": "5f0b33d401f772bd6392b29b5f1f7c11e94eb3c6",
+  "hash_method": "SHA-256 of UTF-8 text with LF line endings",
+  "inputs_sha256": {
+    "eval/analyzer_baseline.txt": "087fabbed7035cdf0094e9ef39227f1860f1935500c912b8d5b8feada050f347",
+    "sokrat/prompts/analyzer.txt": "f4e46433739f9616bd1ba47ae087569c0c4a9678a94e7c73cebf770632fddbf6",
+    "docs/contest-2026/evidence/ai/protocol.md": "49069512e3209ee9cb6df39146ae9479152bc300793ea9b19b5a6c65aed0b3b1",
+    "docs/contest-2026/evidence/ai/synthetic-cases.jsonl": "b58066a5cac85c56bc235a2f73f04413456b2db57e02a92390a45b18818252c7",
+    "docs/contest-2026/evidence/ai/ablation-cases.md": "4bc88f1b021aec37fb547e1a7c594f514893969b33a18d178eb4aab5910c53f4"
+  },
+  "dataset": {
+    "origin": "synthetic",
+    "question_count": 10,
+    "development_answers": 12,
+    "holdout_answers": 18,
+    "controls": 12,
+    "rubric_human_review": "pending",
+    "human_labels_verified": false,
+    "split_seed": 2026
+  },
+  "planned_runs": {
+    "model": null,
+    "provider": null,
+    "temperature": 0,
+    "repeats_per_message_per_tag": 3,
+    "max_external_calls_per_tag": 140,
+    "max_external_calls_total": 300,
+    "approved_monetary_limit": null
+  },
+  "offline_validation_environment": {
+    "python": "3.13.9",
+    "pytest": "9.2.0",
+    "langchain-core": "0.3.86",
+    "langchain-openai": "0.3.35",
+    "fastapi": "0.167.0",
+    "httpx": "0.29.0"
+  }
+}
