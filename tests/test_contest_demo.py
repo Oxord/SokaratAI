@@ -31,7 +31,10 @@ class JudgeStub:
             return {"parsed": {"intent": "clarification", "feedback": "Вспомни, что происходит при выходе."}, "raw": None}
         quotes = ["контекстный менеджер", "файл закрывается", "даже при исключении"]
         points = [{"i": i, "status": "covered", "evidence": quote} for i, quote in enumerate(quotes, 1)]
-        return {"parsed": {"intent": "answer", "feedback": "Все пункты раскрыты.", "score": 7, "points": points}, "raw": None}
+        return {"parsed": {
+            "intent": "answer", "feedback": "Все пункты раскрыты.", "score": 7, "points": points,
+            "skills_touched": ["Python"], "role_fit": 9, "structure": 8, "literacy": 9, "oratory": 9, "depth": 8,
+        }, "raw": None}
 
 
 @pytest.fixture
@@ -66,7 +69,7 @@ def demo(tmp_path, monkeypatch):
     monkeypatch.setattr(analyzer, "get_chat_model_for", lambda *args, **kwargs: JudgeStub())
     monkeypatch.setattr("sokrat.engine.get_personalized_questions", lambda *args: [
         {"id": "demo-with", "question": "Зачем открывать файл через with?", "skills": ["Python"],
-         "key_points": ["Контекстный менеджер", "Закрытие файла", "Закрытие при исключении"], "key_points_source": "human"},
+         "key_points": ["Контекстный менеджер", "Закрытие файла", "Закрытие при исключении"], "key_points_source": "llm"},
         {"id": "demo-sql", "question": "Для чего GROUP BY?", "skills": ["SQL"]},
     ])
     yield TestClient, sessions
