@@ -507,6 +507,21 @@
       star.tip ? h('div', { class: 'info-box' }, '💡 ', star.tip) : null);
   }
 
+  function scoreExplanation(explanation) {
+    if (!explanation) return null;
+    if (explanation.source === 'model_fallback') {
+      return h('p', { class: 'info-box' }, 'Оценка модели. Разбор по рубрике недоступен.');
+    }
+    const statuses = { covered: 'Зачтено', partial: 'Частично', missing: 'Не раскрыто' };
+    const rubric = { llm: 'Черновая рубрика, подготовленная моделью.', dynamic: 'Рубрика составлена моделью для этого ответа.' };
+    return h('div', {}, h('b', {}, 'Основания оценки'),
+      rubric[explanation.rubric_source] ? h('p', { class: 'muted' }, rubric[explanation.rubric_source]) : null,
+      explanation.status === 'unverified_evidence' ? h('p', { class: 'info-box' }, 'Подтверждения по рубрике неполные.') : null,
+      explanation.points.length ? h('ul', {}, explanation.points.map((point) => h('li', {},
+        `${point.bonus ? 'Бонус · ' : ''}${statuses[point.status]} · ${point.point}`,
+        point.quote ? h('blockquote', {}, point.quote) : null))) : null);
+  }
+
   function feedbackCard(res) {
     const head = h('div', { class: 'fb-head' },
       res.skipped ? null : h('span', { class: 'score-pill' }, `${res.score}/10`),
@@ -514,6 +529,7 @@
       res.elapsed_seconds ? h('span', { class: 'muted' }, `⏱ ${fmtDuration(res.elapsed_seconds)}`) : null);
     return h('div', { class: `fb ${res.verdict_key}` }, head,
       h('p', { style: 'margin:0 0 8px' }, res.feedback),
+      scoreExplanation(res.score_explanation),
       res.strengths && res.strengths.length ? h('div', {}, h('b', {}, '👍 Сильно'), h('ul', {}, res.strengths.map((x) => h('li', {}, x)))) : null,
       res.weaknesses && res.weaknesses.length ? h('div', {}, h('b', {}, '🛠 Над чем поработать'), h('ul', {}, res.weaknesses.map((x) => h('li', {}, x)))) : null,
       starView(res.star),
@@ -856,6 +872,7 @@
         h('div', { class: 'body' },
           it.answer ? h('p', {}, h('b', {}, 'Твой ответ: '), it.answer) : null,
           it.feedback ? h('p', {}, it.feedback) : null,
+          scoreExplanation(it.score_explanation),
           it.strengths && it.strengths.length ? h('div', {}, h('b', {}, '👍 Сильно'), h('ul', {}, it.strengths.map((x) => h('li', {}, x)))) : null,
           it.weaknesses && it.weaknesses.length ? h('div', {}, h('b', {}, '🛠 Поработать'), h('ul', {}, it.weaknesses.map((x) => h('li', {}, x)))) : null,
           starView(it.star),

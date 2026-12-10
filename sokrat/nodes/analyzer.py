@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..analyzer import analyze_answer_llm, filter_skills_touched
+from ..analyzer import analyze_answer_llm, filter_skills_touched, judge_points
 from ..state import InterviewState
 from ..utils.errors import format_error
 
@@ -34,6 +34,7 @@ def analyze_answer_node(state: InterviewState) -> dict[str, Any]:
             interview_type=interview_type,
             question=current_question.get("question", ""),
             hints=current_question.get("hints", []) or [],
+            **judge_points(current_question),
             answer=user_input,
             clarifications_used=clarifications_used,
             required_skills=required_skills,

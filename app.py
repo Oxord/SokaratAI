@@ -14,7 +14,7 @@ from urllib.parse import quote_plus
 import chainlit as cl
 from dotenv import load_dotenv
 
-from sokrat.analyzer import AnswerEvaluation, DIMENSION_LABELS
+from sokrat.analyzer import AnswerEvaluation, DIMENSION_LABELS, score_explanation
 from sokrat.graph import (
     PHASE_ANALYZE,
     PHASE_FINALIZE,
@@ -1532,11 +1532,13 @@ async def _handle_answer(answer_text: str):
         return
 
     # intent == "answer"
-    if analysis.score is None:
+    score, source = analysis.final_score()
+    if score is None:
         await cl.Message(content="Не удалось оценить ответ. Попробуй отправить ещё раз.").send()
         _resume_question_timer()
         return
-    await _record_and_advance(question, answer_text, analysis, score_override=analysis.score)
+    explanation = score_explanation(analysis, question, answer_text, source)
+    await _record_and_advance(question, answer_text, analysis, score_override=score, explanation=explanation)
 
 
 async def _handle_clarification(analysis: AnswerEvaluation, clarifications_used: int):
@@ -1561,6 +1563,7 @@ async def _record_and_advance(
     answer_text: str,
     analysis: AnswerEvaluation,
     score_override: int,
+    explanation: dict | None = None,
 ):
     answers: list = cl.user_session.get("answers")
     scores: list = cl.user_session.get("scores")
@@ -1619,6 +1622,7 @@ async def _record_and_advance(
             "pace": pace,
             "elapsed_seconds": round(elapsed, 1),
             "ideal_answer": analysis.ideal_answer,
+            "score_explanation": explanation,
         }
     )
 

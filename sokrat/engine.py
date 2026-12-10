@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
-from .analyzer import DIMENSION_LABELS, analyze_answer_llm, filter_skills_touched
+from .analyzer import DIMENSION_LABELS, analyze_answer_llm, filter_skills_touched, judge_points, score_explanation
 from .company_profile import CompanyProfile, build_company_profile
 from .gap_analysis import GapAnalysis, analyze_gaps
 from .history import build_dynamics, other_vacancies, recent_weak_topics
@@ -325,6 +325,7 @@ class Engine:
                 interview_type=iv.interview_type,
                 question=question.get("question", ""),
                 hints=question.get("hints", []) or [],
+                **judge_points(question),
                 answer=answer_text,
                 clarifications_used=clarifications,
                 required_skills=iv.required_skills,
@@ -360,9 +361,11 @@ class Engine:
         if intent == "skip":
             return self._record(iv, question, answer_text, analysis, 0, "skip")
 
-        if analysis.score is None:
+        score, source = analysis.final_score()
+        if score is None:
             raise EngineError("Не удалось оценить ответ. Попробуй отправить ещё раз.")
-        return self._record(iv, question, answer_text, analysis, analysis.score, "answer")
+        explanation = score_explanation(analysis, question, answer_text, source)
+        return self._record(iv, question, answer_text, analysis, score, "answer", explanation)
 
     def _record(
         self,
@@ -372,6 +375,7 @@ class Engine:
         analysis: Any,
         score: int,
         intent: str,
+        explanation: dict | None = None,
     ) -> dict[str, Any]:
         elapsed = self._elapsed(iv)
         pace = _pace_score(elapsed) if score > 0 else None
@@ -406,6 +410,8 @@ class Engine:
             "pace": pace,
             "elapsed_seconds": round(elapsed, 1),
             "ideal_answer": analysis.ideal_answer if analysis else None,
+            "score_model": analysis.score if analysis else None,
+            "score_explanation": explanation,
         }
         iv.answers.append(answer_text)
         iv.scores.append(entry)
@@ -430,6 +436,7 @@ class Engine:
             "verdict": label,
             "verdict_key": verdict_key,
             "feedback": entry["feedback"],
+            "score_explanation": explanation,
             "strengths": entry["strengths"],
             "weaknesses": entry["weaknesses"],
             "ideal_answer": entry["ideal_answer"] if score < 6 else None,
@@ -752,6 +759,7 @@ def build_report_view(data: dict[str, Any]) -> dict[str, Any]:
                 "verdict": sc.get("verdict", ""),
                 "verdict_key": verdict_for_score(int(score), skipped=skipped)[0],
                 "feedback": sc.get("feedback", ""),
+                "score_explanation": sc.get("score_explanation"),
                 "strengths": sc.get("strengths", []),
                 "weaknesses": sc.get("weaknesses", []),
                 "ideal_answer": sc.get("ideal_answer") if score < 6 else None,
@@ -858,6 +866,19 @@ def report_markdown(view: dict[str, Any]) -> str:
         lines += ["", f"**{it['number']}. {it['question']}** — {mark}"]
         if it["feedback"]:
             lines.append(it["feedback"])
+        explanation = it.get("score_explanation")
+        if explanation and explanation["source"] == "model_fallback":
+            lines.append("Оценка модели. Разбор по рубрике недоступен.")
+        elif explanation:
+            if explanation["rubric_source"] in {"llm", "dynamic"}:
+                lines.append("Рубрика подготовлена моделью.")
+            if explanation["status"] == "unverified_evidence":
+                lines.append("Подтверждения по рубрике неполные.")
+            statuses = {"covered": "зачтено", "partial": "частично", "missing": "не раскрыто"}
+            for point in explanation["points"]:
+                prefix = "бонус · " if point["bonus"] else ""
+                quote = f" · «{point['quote']}»" if point["quote"] else ""
+                lines.append(f"- {prefix}{point['point']} · {statuses[point['status']]}{quote}")
     if view["recommendation"]:
         lines += ["", "### Рекомендация", view["recommendation"]]
     return "\n".join(lines) + "\n"

@@ -3,7 +3,7 @@ import json
 import pytest
 
 from sokrat.analytics import aggregate
-from sokrat.analyzer import AnswerEvaluation
+from sokrat.analyzer import AnswerEvaluation, score_explanation
 from sokrat.engine import Engine, build_report_view, report_markdown
 from sokrat.history import build_dynamics
 from sokrat.readiness import compute_readiness
@@ -133,3 +133,19 @@ def test_legacy_reports_and_progress_keep_scoring_versions_separate(tmp_path):
     assert cohort["sessions"] == 2
     assert cohort["avg_percentage"] == 50
     assert cohort["sessions_by_scoring_version"] == {LEGACY_SCORING_VERSION: 1, SCORING_VERSION: 2}
+
+
+def test_score_explanation_shows_only_quotes_found_in_the_answer():
+    question = {"key_points": ["Пункт A", "Пункт B", "Пункт C"], "key_points_source": "human"}
+    analysis = AnswerEvaluation(intent="answer", feedback="", score=8, points=[
+        {"point": "Пункт A", "status": "covered", "evidence": "один поток"},
+        {"point": "Пункт B", "status": "partial", "evidence": "выдуманная фраза"},
+        {"point": "Пункт C", "status": "missing", "evidence": ""},
+    ])
+    explanation = score_explanation(analysis, question, "Это один\n поток.", "rules")
+
+    assert explanation["status"] == "unverified_evidence"
+    assert [point["quote"] for point in explanation["points"]] == ["один поток", "", ""]
+    fallback = score_explanation(analysis, question, "", "model_fallback")
+    assert fallback["status"] == "model_fallback"
+    assert fallback["points"] == []

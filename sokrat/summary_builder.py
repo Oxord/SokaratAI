@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from .analyzer import DIMENSION_LABELS
 
-SCORING_VERSION = "completed-steps-v1"
+SCORING_VERSION = "completed-steps-rubric-v1"
 LEGACY_SCORING_VERSION = "legacy"
 _SKIP_INTENTS = {"skip", "dont_know"}
 
