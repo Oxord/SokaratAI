@@ -15,7 +15,7 @@ SESSIONS_DIR: Path = Path(os.getenv("SESSION_DIR") or DATA_DIR / "sessions")
 
 @dataclass(frozen=True)
 class Settings:
-    # Активный LLM-провайдер: "deepseek" (прямой API) или "openrouter".
+    # Активный LLM-провайдер: AnyModel, прямой DeepSeek или OpenRouter.
     LLM_PROVIDER: str
     LLM_API_KEY: str
     LLM_BASE_URL: str
@@ -33,6 +33,9 @@ _DEEPSEEK_BASE_URL = "https://api.deepseek.com"
 # нет JSON-режима и temperature.
 _DEEPSEEK_DEFAULT_MODEL = "deepseek-flash"
 _OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+ANYMODEL_BASE_URL = "https://anymodel.org/v1"
+ANYMODEL_MODEL_TECH = "cc/claude-sonnet-5"
+ANYMODEL_MODEL_GENERAL = "ds/deepseek-v4-flash"
 
 
 def _safe_int(raw: str | None, default: int) -> int:
@@ -47,15 +50,27 @@ def _safe_int(raw: str | None, default: int) -> int:
 
 def _resolve_provider() -> str:
     explicit = os.getenv("LLM_PROVIDER", "").strip().lower()
-    if explicit in ("deepseek", "openrouter"):
+    if explicit in ("anymodel", "deepseek", "openrouter"):
         return explicit
-    # Без явного выбора: DeepSeek, если задан его ключ; иначе прежний OpenRouter.
+    if os.getenv("ANYMODEL_API_KEY", "").strip():
+        return "anymodel"
     return "deepseek" if os.getenv("DEEPSEEK_API_KEY", "").strip() else "openrouter"
 
 
 def _load_settings() -> Settings:
     provider = _resolve_provider()
     questions = _safe_int(os.getenv("INTERVIEW_QUESTIONS_COUNT"), _DEFAULT_QUESTIONS_COUNT)
+
+    if provider == "anymodel":
+        return Settings(
+            LLM_PROVIDER=provider,
+            LLM_API_KEY=os.getenv("ANYMODEL_API_KEY", "").strip(),
+            LLM_BASE_URL=os.getenv("ANYMODEL_BASE_URL", "").strip() or ANYMODEL_BASE_URL,
+            MODEL_TECH=os.getenv("ANYMODEL_MODEL_TECH", "").strip() or ANYMODEL_MODEL_TECH,
+            MODEL_GENERAL=os.getenv("ANYMODEL_MODEL_GENERAL", "").strip() or ANYMODEL_MODEL_GENERAL,
+            OPENROUTER_REFERER=None,
+            INTERVIEW_QUESTIONS_COUNT=questions,
+        )
 
     if provider == "deepseek":
         return Settings(

@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import os
 from functools import lru_cache
 from typing import Any
 
 from langchain_openai import ChatOpenAI
 
-from .config import settings
+from .config import _safe_int, settings
 
 
 def model_name_for(category: str = "tech") -> str:
@@ -21,6 +22,13 @@ def model_name_for(category: str = "tech") -> str:
 def get_chat_model_for(category: str = "tech", temperature: float = 0.7) -> ChatOpenAI:
     model = model_name_for(category)
     headers = None
+    options: dict[str, Any] = {}
+    timeout = 60
+    if settings.LLM_PROVIDER == "anymodel":
+        timeout = _safe_int(os.getenv("LLM_TIMEOUT"), 120)
+        options["max_tokens"] = _safe_int(os.getenv("LLM_MAX_TOKENS"), 4096)
+        if model.startswith("ds/"):
+            options["extra_body"] = {"thinking": {"type": "disabled"}}
     if settings.LLM_PROVIDER == "openrouter":
         headers = {
             "HTTP-Referer": settings.OPENROUTER_REFERER or "https://sokrat.local",
@@ -31,9 +39,10 @@ def get_chat_model_for(category: str = "tech", temperature: float = 0.7) -> Chat
         api_key=settings.LLM_API_KEY or "missing",
         base_url=settings.LLM_BASE_URL,
         temperature=temperature,
-        timeout=60,
+        timeout=timeout,
         max_retries=2,
         default_headers=headers,
+        **options,
     )
 
 
