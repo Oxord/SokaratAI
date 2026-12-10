@@ -37,11 +37,7 @@ class JudgeStub:
         }, "raw": None}
 
 
-@pytest.fixture
-def demo(tmp_path, monkeypatch):
-    pytest.importorskip("httpx")
-    from fastapi.testclient import TestClient
-
+def configure_demo(tmp_path, monkeypatch):
     sessions = tmp_path / "sessions"
     for module in (server, save_session, history, analytics, privacy):
         monkeypatch.setattr(module, "SESSIONS_DIR", sessions)
@@ -72,6 +68,15 @@ def demo(tmp_path, monkeypatch):
          "key_points": ["Контекстный менеджер", "Закрытие файла", "Закрытие при исключении"], "key_points_source": "llm"},
         {"id": "demo-sql", "question": "Для чего GROUP BY?", "skills": ["SQL"]},
     ])
+    return sessions
+
+
+@pytest.fixture
+def demo(tmp_path, monkeypatch):
+    pytest.importorskip("httpx")
+    from fastapi.testclient import TestClient
+
+    sessions = configure_demo(tmp_path, monkeypatch)
     yield TestClient, sessions
     limiter.reset()
 

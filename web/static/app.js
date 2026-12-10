@@ -115,7 +115,7 @@
     const n = dims.length, cx = 240, cy = 150, R = 100;
     const short = {
       role_fit: 'Релевантность', structure: 'Структура', literacy: 'Грамотность',
-      oratory: 'Ораторство', depth: 'Глубина', pace: 'Темп',
+      oratory: 'Ясность', depth: 'Глубина', pace: 'Темп',
     };
     const pt = (i, v) => {
       const a = -Math.PI / 2 + (2 * Math.PI * i) / n;
@@ -652,6 +652,7 @@
         handleResult(res);
       } catch (e) {
         typing.remove();
+        if (!skip) ta.value = text;
         toast(e.message, true);
       } finally { setBusy(false); if (!ta.disabled) ta.focus(); }
     }
