@@ -26,3 +26,7 @@ python -m eval.eval_judge report --data .local/eval/labelled.jsonl --subset hold
 python -m eval.eval_judge report --data .local/eval/labelled.jsonl --subset development --md .local/eval/development.md --labels-verified
 python -m eval.eval_judge report --data .local/eval/labelled.jsonl --subset controls --md .local/eval/controls.md --labels-verified
 ```
+
+Отчёт показывает матрицу intent и Macro-F1 по одному решению на сообщение. Отсутствие результата или равенство голосов отмечается как `unresolved`. Доли валидных ответов, повторов и сверенных цитат содержат числитель и знаменатель. Задержка измеряется на пример вместе с повтором. p95 берётся методом ближайшего ранга, поэтому на малой выборке чувствителен к одному медленному запросу.
+
+Для оценки стоимости добавьте к `report` параметр `--pricing .local/eval/pricing.json`. JSON содержит `currency`, `as_of`, `source` и `models`. В `models` каждому фактически обслужившему модельному ID соответствуют `input_per_million`, `output_per_million` и, при отдельной цене кеша, `cached_input_per_million`. Используйте тариф с датой и ссылкой на первоисточник. При частичных данных о токенах отчёт показывает стоимость только известных прогонов и указывает их долю. После прерывания лимит учитывает записанные вызовы. Для учёта вызовов, которые оборвались до записи, задайте потолок на стороне провайдера.
