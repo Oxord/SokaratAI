@@ -22,6 +22,9 @@ def main() -> None:
         os.environ[name] = str(path / file_name)
     os.environ["SOKRAT_COOKIE_SECURE"] = "false"
     os.environ["SOKRAT_SECRET"] = ""
+    os.environ["LLM_PROVIDER"] = "deepseek"
+    os.environ["DEEPSEEK_API_KEY"] = ""
+    os.environ["DEEPSEEK_BASE_URL"] = "http://127.0.0.1:1"
     fixture = runpy.run_path(str(Path(__file__).resolve().parents[1] / "tests/test_contest_demo.py"))
     import uvicorn
 
@@ -30,6 +33,7 @@ def main() -> None:
         patch.setattr(fixture["server"], "llm_configured", lambda: True)
         patch.setattr(fixture["server"], "get_stt_client", lambda: None)
         patch.setattr(fixture["server"], "tts_enabled", lambda: False)
+        patch.setattr("sokrat.vacancy_parser._looks_like_url", lambda text: False)
         uvicorn.run(fixture["server"].app, host="127.0.0.1", port=args.port, access_log=False)
 
 
