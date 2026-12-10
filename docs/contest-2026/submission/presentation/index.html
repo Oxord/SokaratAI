@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Сократ AI — конкурсная защита</title>
+<style>
+  :root { color-scheme: light; --paper: #f9f6f1; --ink: #1a1a2e; --muted: #575467; --accent: #6240de; --line: #d8d1e6 }
+  * { box-sizing: border-box }
+  body { margin: 0; background: var(--paper); color: var(--ink); font-family: Arial, sans-serif }
+  main { max-width: 90rem; margin-inline: auto }
+  section { min-height: calc(100dvh - 4.5rem); padding: clamp(2rem, 6vw, 6rem); display: grid; align-content: center }
+  [hidden] { display: none }
+  .cover { border-left: clamp(.5rem, 1.5vw, 1.5rem) solid var(--accent) }
+  h1, h2, h3, p { margin: 0 }
+  h1 { font-size: clamp(3.75rem, 9.5vw, 8rem); letter-spacing: -.075em; line-height: .96 }
+  h2 { font-size: clamp(2.25rem, 5vw, 4.85rem); line-height: 1.03; font-weight: 750; letter-spacing: -.055em; margin-bottom: clamp(1.15rem, 4vw, 3rem) }
+  h3 { font-size: clamp(1.3rem, 2.4vw, 2.1rem); line-height: 1.15; margin-bottom: .65rem }
+  p, li { font-size: clamp(1.12rem, 2.15vw, 1.9rem); line-height: 1.37 }
+  li + li { margin-top: .75rem }
+  ul, ol { padding-left: 1.35em; margin: 0 }
+  .date { margin-bottom: 1.5rem; color: var(--muted); font-style: italic }
+  .tagline { margin-top: 1.5rem; max-width: 25ch; font-size: clamp(1.8rem, 3.65vw, 3.4rem); line-height: 1.12 }
+  .columns { display: grid; grid-template-columns: 1.05fr .95fr; gap: clamp(1.4rem, 4.5vw, 4.5rem) }
+  .number { display: block; font-size: clamp(2.85rem, 6vw, 6.25rem); color: var(--accent); line-height: 1; letter-spacing: -.055em; font-weight: 750; margin-bottom: .45rem }
+  .foot { color: var(--muted); font-size: clamp(.9rem, 1.45vw, 1.15rem); margin-top: 1.8rem }
+  dl { margin: 0; border-top: 1px solid var(--line) }
+  dl > div { display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: 1.1rem; padding: .8rem 0; border-bottom: 1px solid var(--line); font-size: clamp(1.1rem, 2.15vw, 1.9rem) }
+  dd { margin: 0; color: var(--accent); font-weight: bold; text-align: right }
+  .rule { border-left: .25rem solid var(--accent); padding-left: 1rem }
+  nav { position: sticky; bottom: 0; display: flex; justify-content: center; gap: 1rem; align-items: center; padding: .7rem; background: var(--paper); border-top: 1px solid var(--line) }
+  button { font: inherit; color: var(--ink); background: transparent; border: 1px solid var(--line); border-radius: .25rem; padding: .6rem 1rem; cursor: pointer }
+  button:disabled { opacity: .46; cursor: default }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px }
+  output { min-width: 4.6rem; text-align: center; color: var(--muted) }
+  @media (max-width: 42rem) { .columns { grid-template-columns: 1fr } section { align-content: start } }
+  @media print {
+    @page { size: 13.333in 7.5in; margin: 0 }
+    body { print-color-adjust: exact }
+    section, section[hidden] { display: grid; min-height: 7.5in; break-after: page; padding: .8in }
+    h2 { font-size: 41pt; margin-bottom: .35in }
+    p, li, dl > div { font-size: 20pt }
+    .foot { font-size: 12pt }
+    nav { display: none }
+  }
+</style>
+<main>
+  <section class="cover" aria-label="Сократ AI">
+    <p class="date">Конкурс проектов Волгатеха · 2026</p>
+    <h1>Сократ AI</h1>
+    <p class="tagline">Тренировка технического собеседования под выбранную вакансию</p>
+  </section>
+  <section aria-label="Подготовка к выбранной вакансии">
+    <h2>Подготовка к выбранной вакансии</h2>
+    <div class="columns">
+      <p><span class="number">9 из 22</span>участников внутреннего опроса искали работу или стажировку</p>
+      <div class="rule"><h3>Вопрос студента</h3><p>Какие требования проверят на интервью и что я могу отработать заранее?</p></div>
+    </div>
+    <p class="foot">Сводка CustDev от 14 октября 2026 года. Небольшая выборка.</p>
+  </section>
+  <section aria-label="Сценарий тренировки">
+    <h2>Сценарий тренировки</h2>
+    <div class="columns">
+      <ol>
+        <li>Вставить текст вакансии и загрузить резюме</li>
+        <li>Проверить требования и пройти интервью</li>
+        <li>Открыть отчёт и выбрать упражнение</li>
+      </ol>
+      <div class="rule"><h3>Учебная вакансия</h3><p>Junior Python Developer. Импорт CSV, обработка ошибочных строк и SQL.</p></div>
+    </div>
+  </section>
+  <section aria-label="Расчёт итогового балла">
+    <h2>Расчёт итогового балла</h2>
+    <div class="columns">
+      <dl>
+        <div><dt>Итог по завершённым вопросам</dt><dd>10%</dd></div>
+        <div><dt>Качество данного ответа</dt><dd>100%</dd></div>
+        <div><dt>Покрытие ответами</dt><dd>1 из 10</dd></div>
+      </dl>
+      <div class="rule"><h3>Откуда взялся балл</h3><p>Модель отмечает пункты ответа. Код рассчитывает балл по рубрике, а отчёт показывает сверенные цитаты.</p></div>
+    </div>
+    <p class="foot">Синтетический пример с одним ответом на 10 баллов и девятью пропусками.</p>
+  </section>
+  <section aria-label="Технические проверки">
+    <h2>Технические проверки</h2>
+    <div class="columns">
+      <p><span class="number">3 из 3</span>локальных прогонов прошли от вакансии до практики. Проверены сбой и повтор.</p>
+      <p><span class="number">10 из 10</span>параллельных сессий сохранили отдельные отчёты.</p>
+    </div>
+    <p class="foot">10 декабря 2026 года. Один процесс, синтетические данные и заглушка провайдера.</p>
+  </section>
+  <section aria-label="Предметная и пользовательская проверка">
+    <h2>Проверка с экспертами и студентами</h2>
+    <div class="columns">
+      <div><h3>Точность оценки</h3><p>30 синтетических ответов и 12 контролей подготовлены для двух независимых разметчиков.</p></div>
+      <div><h3>Понятность отчёта</h3><p>Пять студентов и наставник проверят сценарий. Измерим, кто дошёл до отчёта и выбрал два действия.</p></div>
+    </div>
+    <p class="foot">Результаты экспертного сравнения и пользовательского пилота ожидаются.</p>
+  </section>
+  <section aria-label="Подготовка в Волгатехе">
+    <h2>Связь с прикладной подготовкой</h2>
+    <div class="columns">
+      <div><h3>Волгатех</h3><p>Публичные материалы описывают работу с практическими задачами индустрии в рамках «ТОП-ИИ».</p></div>
+      <div><h3>Сократ AI</h3><p>Требования вакансии переходят в техническую тренировку. Следующий этап — пилот с наставником.</p></div>
+    </div>
+    <p class="foot">Источник: Softline и Волгатех, 28 августа 2026 года. Цели программы Центра уточняются.</p>
+  </section>
+</main>
+<nav aria-label="Управление слайдами">
+  <button type="button" id="prev">Назад</button>
+  <output id="count" aria-live="polite"></output>
+  <button type="button" id="next">Далее</button>
+</nav>
+<script>
+  const slides = Array.from(document.querySelectorAll('main section'));
+  const previous = document.getElementById('prev');
+  const next = document.getElementById('next');
+  const count = document.getElementById('count');
+  let slide = 0;
+  function show(index) {
+    slide = Math.min(slides.length - 1, Math.max(0, index));
+    slides.forEach((section, i) => { section.hidden = i !== slide; });
+    previous.disabled = slide === 0;
+    next.disabled = slide === slides.length - 1;
+    count.value = `${slide + 1} / ${slides.length}`;
+    window.scrollTo(0, 0);
+  }
+  function fromHash() {
+    const value = Number(location.hash.slice(1));
+    show(Number.isInteger(value) ? value - 1 : 0);
+  }
+  function go(index) {
+    if (index >= 0 && index < slides.length) location.hash = String(index + 1);
+  }
+  previous.addEventListener('click', () => go(slide - 1));
+  next.addEventListener('click', () => go(slide + 1));
+  addEventListener('hashchange', fromHash);
+  addEventListener('keydown', (event) => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    let target;
+    if (event.key === 'ArrowLeft' || event.key === 'PageUp') target = slide - 1;
+    if (event.key === 'ArrowRight' || event.key === 'PageDown') target = slide + 1;
+    if (event.key === 'Home') target = 0;
+    if (event.key === 'End') target = slides.length - 1;
+    if (target === undefined) return;
+    event.preventDefault();
+    go(target);
+  });
+  fromHash();
+</script>
+</html>
