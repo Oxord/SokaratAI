@@ -49,6 +49,7 @@ from sokrat.ratelimit import (
     format_wait,
     limiter,
 )
+from sokrat.review_schedule import list_review_items, update_review_item
 from sokrat.stt import SaluteSpeechError, get_stt_client, tts_enabled
 from sokrat.summary_builder import LEGACY_SCORING_VERSION
 from sokrat.users import register, validate_credentials, verify
@@ -567,6 +568,26 @@ def update_saved_review(
         return take_step(_saved_report_path(session_id), user, number, action, body.text)
     except ReportNotFound:
         raise HTTPException(status_code=404, detail="Вопрос или сессия не найдены.") from None
+
+
+@app.get("/api/review-schedule")
+def review_schedule(user: str = Depends(require_user)) -> dict[str, Any]:
+    return {"items": list_review_items(SESSIONS_DIR, user)}
+
+
+class ScheduleBody(BaseModel):
+    action: Literal["complete", "snooze"]
+    revision: str = Field(pattern=r"^(interview|followup):[0-9]{1,10}$")
+
+
+@app.post("/api/review-schedule/{session_id}/{number}")
+def change_review_schedule(
+    session_id: str, number: int, body: ScheduleBody, user: str = Depends(require_user),
+) -> dict[str, Any]:
+    try:
+        return update_review_item(SESSIONS_DIR, user, session_id, number, body.revision, body.action)
+    except ReportNotFound:
+        raise HTTPException(status_code=404, detail="Задание не найдено. Обнови расписание в кабинете.") from None
 
 
 # ── обратная связь и удаление данных ────────────────────────────────────────

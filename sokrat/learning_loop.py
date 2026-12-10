@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import asdict
+from datetime import datetime, timezone
 from difflib import SequenceMatcher
 from pathlib import Path
 from threading import Lock
@@ -149,7 +150,7 @@ def _perform(data: dict, original: dict, existing: list[str], progress: dict, ac
         score, source = analysis.final_score()
         if score is None:
             raise EngineError("Не удалось оценить ответ. Попробуй отправить ещё раз.")
-        return {"score": score, "answer": text, "feedback": analysis.feedback,
+        return {"score": score, "answer": text, "feedback": analysis.feedback, "completed_at": datetime.now(timezone.utc).isoformat(),
                 "score_explanation": score_explanation(analysis, question, text, source)}
 
     context = (

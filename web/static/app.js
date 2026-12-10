@@ -982,6 +982,59 @@
       sol, h('div', {}, btn), out);
   }
 
+  function reviewSchedulePanel() {
+    const body = h('div', { class: 'stack', 'aria-live': 'polite' });
+    const notices = h('p', { class: 'muted', role: 'status' });
+    const root = h('section', { class: 'panel stack' }, h('h3', {}, 'Повторение на сегодня'), notices, body);
+    const endpoint = '/api/review-schedule';
+
+    function update(item, action, label) {
+      const button = h('button', { type: 'button', class: 'btn btn-secondary btn-sm' }, label);
+      button.addEventListener('click', async () => {
+        const done = busyButton(button, 'Сохраняю…');
+        notices.textContent = '';
+        try {
+          await api(`${endpoint}/${encodeURIComponent(item.session_id)}/${item.number}`, {
+            method: 'POST', json: { action, revision: item.revision },
+          });
+          notices.textContent = action === 'complete' ? 'Повторение отмечено.' : 'Срок перенесён.';
+          await load();
+        } catch (error) {
+          notices.textContent = error.message;
+        } finally {
+          done();
+        }
+      });
+      return button;
+    }
+
+    async function load() {
+      try {
+        const { items } = await api(endpoint);
+        const now = new Date();
+        const nextDay = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+        const today = items.filter((item) => new Date(item.due_at) < nextDay);
+        if (!today.length) {
+          body.replaceChildren(h('p', { class: 'muted' }, items.length
+            ? `Следующее повторение — ${fmtDate(items[0].due_at)}.`
+            : 'После интервью здесь появятся темы для повторения.'));
+          return;
+        }
+        body.replaceChildren(...today.map((item) => h('div', { class: 'plan-day stack' },
+          h('a', { href: `#/saved/${item.session_id}` }, item.topic),
+          h('p', { class: 'muted' }, `${item.reason}. Срок — ${fmtDate(item.due_at)}.`),
+          h('div', { class: 'row' }, update(item, 'complete', 'Отметить выполненным'), update(item, 'snooze', 'Перенести на день')))));
+      } catch (error) {
+        body.replaceChildren(h('p', { class: 'muted' }, error.message),
+          h('button', { type: 'button', class: 'btn btn-secondary', onclick: load }, 'Попробовать снова'));
+      }
+    }
+
+    body.append(h('p', { class: 'muted' }, 'Загружаю расписание…'));
+    load();
+    return root;
+  }
+
   // ── личный кабинет ────────────────────────────────────────────────────────
   async function cabinetPage() {
     if (!S.user) { sessionStorage.setItem('after-login', '#/cabinet'); location.hash = '#/login'; return; }
@@ -1018,6 +1071,7 @@
         h('div', { class: 'card stat' }, h('div', { class: 'num' }, st.trend === null ? '—' : (st.trend > 0 ? `+${st.trend}` : st.trend)),
           h('div', { class: 'muted' }, 'динамика п.п. (с первой сессии)'))),
       roles.length ? h('div', { class: 'panel' }, h('div', { class: 'row' }, h('h3', { style: 'margin:0' }, '📈 Прогресс'), h('span', { class: 'grow' }), select), chartHolder) : null,
+      reviewSchedulePanel(),
       h('div', { class: 'grid-2' },
         h('div', { class: 'panel' }, h('h3', {}, '🎯 Готовность к вакансиям'),
           c.companies.length ? c.companies.map((x) => h('div', { class: 'dim-row' },
