@@ -43,6 +43,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from sokrat.analyzer import strip_answer_tags, verified_quote
+from sokrat.config import ANYMODEL_BASE_URL, ANYMODEL_MODEL_TECH, _resolve_provider
 from sokrat.key_points import (
     BONUS_PREFIX,
     apply_bonus_points,
@@ -367,10 +368,14 @@ def make_client():
     from openai import OpenAI
 
     load_dotenv(REPO_ROOT / ".env")
-    api_key = os.getenv("LLM_API_KEY") or os.getenv("DEEPSEEK_API_KEY")
+    if _resolve_provider() == "anymodel":
+        api_key = os.getenv("ANYMODEL_API_KEY")
+        base_url = os.getenv("ANYMODEL_BASE_URL") or ANYMODEL_BASE_URL
+    else:
+        api_key = os.getenv("LLM_API_KEY") or os.getenv("DEEPSEEK_API_KEY")
+        base_url = os.getenv("LLM_BASE_URL") or os.getenv("DEEPSEEK_BASE_URL") or DEFAULT_BASE_URL
     if not api_key:
-        sys.exit("Нет LLM_API_KEY / DEEPSEEK_API_KEY (в окружении или .env)")
-    base_url = os.getenv("LLM_BASE_URL") or os.getenv("DEEPSEEK_BASE_URL") or DEFAULT_BASE_URL
+        sys.exit("Нет ключа для eval в окружении или .env (ANYMODEL_API_KEY / LLM_API_KEY / DEEPSEEK_API_KEY)")
     return OpenAI(api_key=api_key, base_url=base_url, timeout=120, max_retries=0)
 
 
@@ -378,7 +383,8 @@ def cmd_run(args):
     check_output_path(args.out)
     data = load_jsonl(args.data)
     template = Path(args.prompt).read_text(encoding="utf-8")
-    model = args.model or DEFAULT_MODEL
+    default_model = (os.getenv("ANYMODEL_MODEL_TECH") or ANYMODEL_MODEL_TECH) if _resolve_provider() == "anymodel" else DEFAULT_MODEL
+    model = args.model or default_model
     prompt_hash = hashlib.sha256(template.encode("utf-8")).hexdigest()[:12]
 
     out = Path(args.out)
