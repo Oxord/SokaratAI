@@ -54,6 +54,36 @@ def _coerce_str_list(value: Any, limit: int) -> list[str]:
     return out
 
 
+def question_prompt(
+    role: str,
+    level: str,
+    interview_type: str,
+    count: int,
+    existing: list[str],
+    required_skills: list[str] | None = None,
+    job_context: str = "",
+) -> str:
+    template = load_prompt("question_generator")
+    existing_tail = existing[-_EXISTING_TAIL:] if existing else []
+    existing_text = (
+        "\n".join(f"- {q}" for q in existing_tail)
+        if existing_tail
+        else "(вопросов пока нет)"
+    )
+    skills = [s for s in (required_skills or []) if s]
+    skills_text = ", ".join(skills) if skills else "(не указаны — обычные вопросы по роли)"
+    job_context_text = job_context.strip() if job_context else "(вакансия не указана — обычные вопросы по роли)"
+    return template.format(
+        role=role,
+        level=level,
+        interview_type=interview_type,
+        count=count,
+        existing=existing_text,
+        required_skills=skills_text,
+        job_context=job_context_text,
+    )
+
+
 def generate_questions(
     role: str,
     level: str,
@@ -66,27 +96,7 @@ def generate_questions(
 ) -> list[dict[str, Any]]:
     if count <= 0:
         return []
-
-    template = load_prompt("question_generator")
-    existing_tail = existing[-_EXISTING_TAIL:] if existing else []
-    existing_text = (
-        "\n".join(f"- {q}" for q in existing_tail)
-        if existing_tail
-        else "(вопросов пока нет)"
-    )
-    skills = [s for s in (required_skills or []) if s]
-    skills_text = ", ".join(skills) if skills else "(не указаны — обычные вопросы по роли)"
-    job_context_text = job_context.strip() if job_context else "(вакансия не указана — обычные вопросы по роли)"
-    prompt = template.format(
-        role=role,
-        level=level,
-        interview_type=interview_type,
-        count=count,
-        existing=existing_text,
-        required_skills=skills_text,
-        job_context=job_context_text,
-    )
-
+    prompt = question_prompt(role, level, interview_type, count, existing, required_skills, job_context)
     try:
         model = get_chat_model_for(role_category, temperature=0.8)
         response = model.invoke([HumanMessage(content=prompt)])

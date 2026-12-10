@@ -10,7 +10,8 @@
     "sokrat/prompts/analyzer.txt": "f4e46433739f9616bd1ba47ae087569c0c4a9678a94e7c73cebf770632fddbf6",
     "docs/contest-2026/evidence/ai/protocol.md": "49069512e3209ee9cb6df39146ae9479152bc300793ea9b19b5a6c65aed0b3b1",
     "docs/contest-2026/evidence/ai/synthetic-cases.jsonl": "b58066a5cac85c56bc235a2f73f04413456b2db57e02a92390a45b18818252c7",
-    "docs/contest-2026/evidence/ai/ablation-cases.md": "4bc88f1b021aec37fb547e1a7c594f514893969b33a18d178eb4aab5910c53f4"
+    "docs/contest-2026/evidence/ai/ablation-cases.md": "e12614ba574511a6cd7fb095985069230c74107aaa46a30b945d56460a91082b",
+    "docs/contest-2026/evidence/ai/ablation-inputs.json": "6655719812c09bac940bb11ac5809f5253d9b2fa8b76b2247159290a284fba78"
   },
   "dataset": {
     "origin": "synthetic",
