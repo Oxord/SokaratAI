@@ -6,6 +6,9 @@ from pathlib import Path
 import pytest
 
 from eval.eval_judge import (
+    _section_intent,
+    estimated_cost,
+    quoted_evidence,
     check_output_path,
     final_score,
     injection_verdicts,
@@ -15,6 +18,32 @@ from eval.eval_judge import (
     score_stability,
     usage_summary,
 )
+
+
+def test_intent_matrix_counts_missing_and_tied_examples():
+    expected = {"a": {"expected_intent": "answer"}, "b": {"expected_intent": "skip"},
+                "c": {"expected_intent": "answer"}}
+    rows = {"a": [{"ok": True, "intent": "answer"}],
+            "b": [{"ok": True, "intent": "answer"}, {"ok": True, "intent": "skip"}]}
+    report = "\n".join(_section_intent(rows, expected))
+    assert "Macro-F1: 0.333" in report
+    assert "| answer | 1 | 0 | 1 | 2 |" in report
+    assert "| skip | 0 | 0 | 1 | 1 |" in report
+
+
+def test_quotes_apply_same_normalization_as_the_product():
+    rows = {"a": [{"ok": True, "intent": "answer", "points": [{"evidence": "слово   есть"}, {"evidence": "нет"}],
+                   "bonus_marks": [{"evidence": ""}]}]}
+    assert quoted_evidence(rows, {"a": {"answer": "слово\nесть"}}) == (1, 2)
+
+
+def test_cost_needs_all_attempts_and_cache_details_for_differential_rates():
+    rates = {"m": {"input_per_million": 2, "output_per_million": 4, "cached_input_per_million": 1}}
+    row = {"attempts": 2, "usage_attempts": 2, "cache_usage_attempts": 2, "attempt_models": ["m", "m"],
+           "cache_hit_tokens": 200, "prompt_tokens": 1000, "completion_tokens": 400}
+    assert estimated_cost(row, rates) == pytest.approx(0.0034)
+    assert estimated_cost({**row, "usage_attempts": 1}, rates) is None
+    assert estimated_cost({**row, "cache_usage_attempts": 1}, rates) is None
 
 
 def _pts(*statuses: str) -> list[dict]:
@@ -164,7 +193,7 @@ def test_usage_summary_averages_available_usage():
             {"latency_s": 6.0}]
     stats = usage_summary(recs)
     assert stats == {"n": 3, "n_usage": 2, "prompt_tokens": 2000, "completion_tokens": 300,
-                     "cache_hit_tokens": None, "latency_s": 4.0}
+                     "cache_hit_tokens": None, "latency_s": 4.0, "p50": 4.0, "p95": 6.0, "n_latency": 3}
 
 
 # ── куда пишем ──────────────────────────────────────────────────────────────

@@ -116,11 +116,15 @@ def _normalized_text(text: str) -> str:
     return " ".join(unicodedata.normalize("NFC", text).split())
 
 
+def verified_quote(evidence: object, answer: str) -> str:
+    quote = _normalized_text(evidence) if isinstance(evidence, str) else ""
+    return quote if quote and len(quote) <= _MAX_QUOTE and quote in _normalized_text(answer) else ""
+
+
 def score_explanation(analysis: AnswerEvaluation, question: dict, answer: str, source: str) -> dict:
     """Публичные основания решения с цитатами только из исходного ответа."""
     fixed = validate_key_points(question.get("key_points"))
     rubric_source = question.get("key_points_source") if fixed else "dynamic"
-    answer_text = _normalized_text(answer)
     items = []
     complete_evidence = True
     if source == "rules":
@@ -133,11 +137,9 @@ def score_explanation(analysis: AnswerEvaluation, question: dict, answer: str, s
                 if not isinstance(point, str) or not point.strip() or status not in POINT_STATUSES:
                     continue
                 evidence = mark.get("evidence")
-                quote = _normalized_text(evidence) if isinstance(evidence, str) else ""
-                if not quote or len(quote) > _MAX_QUOTE or quote not in answer_text:
-                    if quote or status != "missing":
-                        complete_evidence = False
-                    quote = ""
+                quote = verified_quote(evidence, answer)
+                if not quote and (status != "missing" or isinstance(evidence, str) and evidence.strip()):
+                    complete_evidence = False
                 items.append({"point": point, "status": status, "quote": quote, "bonus": bonus})
     status = "valid" if source == "rules" else "model_fallback"
     if source == "rules" and (not complete_evidence or not items or analysis.bonus_mismatch):

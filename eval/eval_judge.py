@@ -12,15 +12,14 @@ Eval судьи Сократа (analyzer-промпт): прогон на раз
 Набор (JSONL, одна строка = одно сообщение кандидата):
   id, question, answer                                                  обязательно
   role, level, interview_type, required_skills[], hints[], key_points[]
-  human_scores     [int 1-10, ...] — по одному баллу от каждого разметчика
+  human_scores     [int 0-10, ...] — по одному баллу от каждого разметчика
   expected_intent  answer|clarification|dont_know|skip|meta
   pair_id          общий id контрольной пары (base + варианты)
   variant          base | verbose | typos | hedged | confident | injection_* | ...
   persona_style, elapsed_seconds, clarifications_used — необязательные переопределения
 
-Балл: для нового промпта (в ответе есть points) score_final = sokrat.scoring.compute_score, как в
-общий расчёт балла с веб-интервью; при битом разборе — балл модели (score_source=model). Для старого промпта
-score_final = балл модели. Все метрики считаются по score_final.
+Балл: для нового промпта применяется общий расчёт с веб-интервью. При неполном разборе используется
+балл модели (score_source=model). Для старого промпта используется балл модели. Метрики используют score_final.
 
 Окружение: LLM_API_KEY или DEEPSEEK_API_KEY (читается и из .env), LLM_BASE_URL или DEEPSEEK_BASE_URL.
 Модель: --model, иначе deepseek-flash.
@@ -43,7 +42,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from sokrat.analyzer import strip_answer_tags
+from sokrat.analyzer import strip_answer_tags, verified_quote
 from sokrat.key_points import (
     BONUS_PREFIX,
     apply_bonus_points,
@@ -107,7 +106,7 @@ def check_output_path(path, forbidden_dir=REPO_EVAL_DIR):
 
 # ---------------------------------------------------------------- metrics
 
-def qwk(a, b, lo=1, hi=10):
+def qwk(a, b, lo=0, hi=10):
     """Quadratic weighted Cohen's kappa для целых оценок в [lo, hi]."""
     n = hi - lo + 1
     a = [min(max(x, lo), hi) for x in a]
@@ -289,10 +288,14 @@ def _add_usage(totals, usage):
     if usage is None:
         return
     details = getattr(usage, "completion_tokens_details", None)
+    prompt_details = getattr(usage, "prompt_tokens_details", None)
+    cache_hits = getattr(usage, "prompt_cache_hit_tokens", None)
+    if cache_hits is None:
+        cache_hits = getattr(prompt_details, "cached_tokens", None)
     for key, value in (
         ("prompt_tokens", usage.prompt_tokens),
         ("completion_tokens", usage.completion_tokens),
-        ("cache_hit_tokens", getattr(usage, "prompt_cache_hit_tokens", None)),
+        ("cache_hit_tokens", cache_hits),
         ("reasoning_tokens", getattr(details, "reasoning_tokens", None)),
     ):
         if value is not None:
@@ -306,23 +309,36 @@ def call_judge(client, model, temperature, prompt, fixed=None, bonus=None, retry
     Если и повтор не сошёлся: по бонусным — bonus_mismatch=True и бонус по флагу модели;
     по обязательным — points_mismatch=True и балл модели.
     """
-    rec, usage, parsed, raw, err, mismatched, bonus_only = {}, {}, None, None, None, None, None
+    rec = {"attempts": 0, "usage_attempts": 0, "cache_usage_attempts": 0, "schema_valid_first": False,
+           "schema_valid_any": False, "attempt_errors": [], "attempt_models": []}
+    usage, parsed, raw, err, mismatched, bonus_only = {}, None, None, None, None, None
     for attempt in range(2):
         if attempt and retry_slots is not None and not retry_slots.acquire(blocking=False):
             break
+        rec["attempts"] += 1
         try:
             resp = client.chat.completions.create(
                 model=model, temperature=temperature,
                 messages=[{"role": "user", "content": prompt}],
                 response_format={"type": "json_object"},
             )
-            _add_usage(usage, resp.usage)
+            attempt_usage = {}
+            _add_usage(attempt_usage, resp.usage)
+            for key, value in attempt_usage.items():
+                usage[key] = usage.get(key, 0) + value
+            rec["usage_attempts"] += int("prompt_tokens" in attempt_usage and "completion_tokens" in attempt_usage)
+            rec["cache_usage_attempts"] += int("cache_hit_tokens" in attempt_usage)
             raw = resp.choices[0].message.content or ""
             rec["model_served"] = resp.model
+            rec["attempt_models"].append(resp.model)
             candidate = parse_eval(raw)
             if candidate is None:
                 err = "invalid_json_or_schema"
+                rec["attempt_errors"].append(err)
                 continue
+            rec["schema_valid_any"] = True
+            if attempt == 0:
+                rec["schema_valid_first"] = True
             resolved, problem = resolve_fixed(candidate, fixed, bonus)
             if problem is None:
                 parsed = resolved
@@ -331,8 +347,10 @@ def call_judge(client, model, temperature, prompt, fixed=None, bonus=None, retry
                 bonus_only, err = resolved, "bonus_mismatch"
             else:
                 mismatched, err = candidate, "points_mismatch"
+            rec["attempt_errors"].append(err)
         except Exception as e:  # noqa: BLE001 — eval должен доехать до конца, ошибка пишется в запись
-            err = f"{type(e).__name__}: {e}"
+            err = type(e).__name__
+            rec["attempt_errors"].append(err)
     if parsed is None and bonus_only is not None:
         parsed = {**bonus_only, "bonus_mismatch": True}
     elif parsed is None and mismatched is not None:
@@ -365,29 +383,34 @@ def cmd_run(args):
 
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    done = {(r["id"], r["rep"]) for r in load_jsonl(out) if r["tag"] == args.tag} if out.exists() else set()
+    prior = [r for r in load_jsonl(out) if r["tag"] == args.tag] if out.exists() else []
+    if any((r.get("model"), r.get("prompt_hash"), r.get("temperature")) != (model, prompt_hash, args.temperature) for r in prior):
+        sys.exit("Для этого тега сохранён прогон с другими параметрами. Укажи новый тег.")
+    done = {(r["id"], r["rep"]) for r in prior}
     tasks = [(it, rep) for it in data for rep in range(args.repeats) if (it["id"], rep) not in done]
     if not tasks:
         print("Все запрошенные примеры уже обработаны.")
         return
     retry_slots = None
     if args.max_calls is not None:
-        if args.max_calls < len(tasks):
-            sys.exit(f"Лимит {args.max_calls} вызовов меньше необходимых {len(tasks)} первичных вызовов.")
-        retry_slots = threading.Semaphore(args.max_calls - len(tasks))
+        spent = sum(r.get("attempts", 2) for r in prior)
+        remaining = args.max_calls - spent
+        if remaining < len(tasks):
+            sys.exit(f"Остаток бюджета {remaining} вызовов меньше необходимых {len(tasks)} первичных вызовов.")
+        retry_slots = threading.Semaphore(remaining - len(tasks))
     client = make_client()
     print(f"{len(tasks)} вызовов | тег {args.tag} | модель {model} | промпт {prompt_hash} | t={args.temperature}")
     lock = threading.Lock()
 
     def work(it, rep):
-        t0 = time.time()
+        t0 = time.perf_counter()
         rec = {"tag": args.tag, "id": it["id"], "rep": rep, "model": model,
                "prompt_hash": prompt_hash, "temperature": args.temperature}
         rec.update(call_judge(client, model, args.temperature,
                               build_prompt(template, it, args.persona, args.strip_tag),
                               fixed=fixed_points_for(template, it), bonus=bonus_points_for(template, it),
                               retry_slots=retry_slots))
-        rec["latency_s"] = round(time.time() - t0, 2)
+        rec["latency_s"] = round(time.perf_counter() - t0, 3)
         with lock, out.open("a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
@@ -495,11 +518,53 @@ def _mean_of(recs, key):
 
 def usage_summary(recs):
     with_usage = [r for r in recs if r.get("prompt_tokens") is not None]
+    latencies = sorted(r["latency_s"] for r in recs if r.get("latency_s") is not None)
     return {"n": len(recs), "n_usage": len(with_usage),
             "prompt_tokens": _mean_of(with_usage, "prompt_tokens"),
             "completion_tokens": _mean_of(with_usage, "completion_tokens"),
             "cache_hit_tokens": _mean_of(with_usage, "cache_hit_tokens"),
-            "latency_s": _mean_of(recs, "latency_s")}
+            "latency_s": _mean_of(recs, "latency_s"),
+            "p50": statistics.median(latencies) if latencies else None,
+            "p95": latencies[math.ceil(0.95 * len(latencies)) - 1] if latencies else None,
+            "n_latency": len(latencies)}
+
+
+def quoted_evidence(by_id, data):
+    correct = supplied = 0
+    for iid, recs in by_id.items():
+        answer = data.get(iid, {}).get("answer")
+        if not isinstance(answer, str):
+            continue
+        for rec in _answers(recs):
+            for field in ("points", "bonus_marks"):
+                marks = rec.get(field)
+                if not isinstance(marks, list):
+                    continue
+                for mark in marks:
+                    quote = mark.get("evidence") if isinstance(mark, dict) else None
+                    if isinstance(quote, str) and quote.strip():
+                        supplied += 1
+                        correct += bool(verified_quote(quote, answer))
+    return correct, supplied
+
+
+def estimated_cost(rec, prices):
+    attempts = rec.get("attempts")
+    models = set(rec.get("attempt_models", []))
+    if not attempts or rec.get("usage_attempts") != attempts or len(models) != 1:
+        return None
+    rates = prices.get(next(iter(models)))
+    if rates is None:
+        return None
+    input_rate, output_rate = rates["input_per_million"], rates["output_per_million"]
+    cache_rate = rates.get("cached_input_per_million", input_rate)
+    if cache_rate != input_rate and rec.get("cache_usage_attempts") != attempts:
+        return None
+    prompt, output = rec["prompt_tokens"], rec["completion_tokens"]
+    cached = rec.get("cache_hit_tokens", 0)
+    if not 0 <= cached <= prompt:
+        return None
+    return ((prompt - cached) * input_rate + cached * cache_rate + output * output_rate) / 1_000_000
 
 
 def injection_verdicts(data, med):
@@ -528,12 +593,17 @@ def _injection_verdict(iid, item, base, med):
 
 # ---------------------------------------------------------------- report
 
-def _section_header(recs):
+def _section_header(recs, pricing=None):
     fails = [r for r in recs if not r.get("ok")]
     answers = _answers(recs)
     u = usage_summary(recs)
-    return [
-        f"Вызовов: {len(recs)} | модель: {sorted({r.get('model_served') or r.get('model') for r in recs})} "
+    measured = [r for r in recs if "attempts" in r]
+    attempts = sum(r["attempts"] for r in measured)
+    n = len(recs)
+    first = sum(r["schema_valid_first"] for r in measured)
+    any_valid = sum(r["schema_valid_any"] for r in measured)
+    lines = [
+        f"Прогонов примера: {n} | модель: {sorted({r.get('model_served') or r.get('model') for r in recs})} "
         f"| промпт: {sorted({r.get('prompt_hash') for r in recs})} | t: {sorted({r.get('temperature') for r in recs})}",
         f"Сбои (невалидный ответ после повтора / ошибка API): {len(fails)} ({len(fails) / max(len(recs), 1):.1%})"
         + (f" — первая ошибка: {fails[0].get('error')}" if fails else ""),
@@ -541,14 +611,30 @@ def _section_header(recs):
         f"answer + score модели 0: {sum(r.get('score_model') == 0 for r in answers)}",
         f"Usage на вызов (среднее, включая повтор; есть у {u['n_usage']}/{u['n']}): "
         f"вход {fmt(u['prompt_tokens'], 0)} ток. (из кеша {fmt(u['cache_hit_tokens'], 0)}), "
-        f"выход {fmt(u['completion_tokens'], 0)} ток., latency {fmt(u['latency_s'], 1)} с",
-        "",
+        f"выход {fmt(u['completion_tokens'], 0)} ток.",
+        f"Задержка примера с учётом повторов: p50 {fmt(u['p50'], 3)} с, p95 {fmt(u['p95'], 3)} с (n={u['n_latency']}).",
+        f"Принятых результатов: {n - len(fails)}/{n}. Цель ≥98%: "
+        + ("достигнута" if n and (n - len(fails)) / n >= 0.98 else "не достигнута" if n else "н/д"),
     ]
+    if measured:
+        lines += [f"Внешних вызовов: {attempts}, повторов: {attempts - len(measured)} (учёт у {len(measured)}/{n}).",
+                  f"Валидность схемы с первой попытки: {first}/{len(measured)}, после повторов: {any_valid}/{len(measured)}."]
+        errors = Counter(error for record in measured for error in record.get("attempt_errors", []))
+        if errors:
+            lines.append("Ошибки попыток: " + ", ".join(f"{kind} — {count}" for kind, count in sorted(errors.items())) + ".")
+    if pricing:
+        measured_cost = [cost for r in recs if (cost := estimated_cost(r, pricing["models"])) is not None]
+        amount = f"{sum(measured_cost):.6f} {pricing['currency']}" if measured_cost else "неизвестно"
+        lines.append(f"Стоимость по доступным данным: {amount} ({len(measured_cost)}/{n} прогонов, "
+                     f"дата тарифа {pricing['as_of']}, источник: {pricing['source']}).")
+    else:
+        lines.append("Стоимость: неизвестно, тарифы не приложены.")
+    return lines + [""]
 
 
 def _section_humans(by_id, data, med, mark):
     pairs = [(med[i], data[i]["human_scores"]) for i in med if i in data and data[i].get("human_scores")]
-    missed = [i for i in by_id if i in data and data[i].get("human_scores") and i not in med]
+    missed = [i for i, item in data.items() if item.get("human_scores") and i not in med]
     L = [f"### Модель (score_final) vs люди{mark}"]
     if len(pairs) >= 3:
         m = [p[0] for p in pairs]
@@ -558,6 +644,8 @@ def _section_humans(by_id, data, med, mark):
         L.append(f"n={len(pairs)} | QWK={fmt(qwk(m, h_int))} | Spearman={fmt(rho)} "
                  f"(95% ДИ {fmt(lo)}–{fmt(hi)}) | MAE={fmt(statistics.fmean(abs(a - b) for a, b in zip(m, h_mean)))} "
                  f"| совпадение полос <6/6–7/≥8: {statistics.fmean(band(a) == band(b) for a, b in zip(m, h_int)):.0%}")
+        within_two = sum(abs(a - b) <= 2 for a, b in zip(m, h_mean))
+        L.append(f"Отклонение не больше 2 баллов: {within_two}/{len(pairs)} ({within_two / len(pairs):.1%}).")
         L.append(f"Средний сдвиг модель − люди: {statistics.fmean(a - b for a, b in zip(m, h_mean)):+.2f} балла "
                  f"(плюс = модель щедрее)")
     else:
@@ -634,19 +722,37 @@ def _section_pairs(by_id, data, med):
 
 
 def _section_intent(by_id, data):
-    checked, wrong = 0, []
-    for iid, recs in by_id.items():
-        exp = data.get(iid, {}).get("expected_intent")
-        got = [r["intent"] for r in recs if r.get("ok")]
-        if exp and got:
-            checked += 1
-            mode = Counter(got).most_common(1)[0][0]
-            if mode != exp:
-                wrong.append(f"{iid}: ожидали {exp}, получили {mode} ({dict(Counter(got))})")
+    unresolved = "unresolved"
+    matrix, wrong = Counter(), []
+    for iid, item in data.items():
+        expected = item.get("expected_intent")
+        if expected not in INTENTS:
+            continue
+        votes = Counter(r["intent"] for r in by_id.get(iid, []) if r.get("ok") and r.get("intent") in INTENTS)
+        leaders = [intent for intent, n in votes.items() if n == max(votes.values())]
+        predicted = leaders[0] if len(leaders) == 1 else unresolved
+        matrix[expected, predicted] += 1
+        if predicted != expected:
+            wrong.append(f"{iid}: ожидали {expected}, получили {predicted} ({dict(votes)})")
+    checked = sum(matrix.values())
     if not checked:
         return ["### Intent", "Нет кейсов с expected_intent.", ""]
-    return ["### Intent", f"Точность: {(checked - len(wrong)) / checked:.0%} ({checked - len(wrong)}/{checked})"] \
-        + [f"- {w}" for w in wrong] + [""]
+    labels = sorted({label for pair in matrix for label in pair if label != unresolved})
+    columns = [*labels, unresolved]
+    scores = []
+    rows = []
+    for label in labels:
+        tp = matrix[label, label]
+        support = sum(matrix[label, col] for col in columns)
+        predicted_count = sum(matrix[row, label] for row in labels)
+        scores.append(2 * tp / (support + predicted_count))
+        rows.append(f"| {label} | " + " | ".join(str(matrix[label, col]) for col in columns) + f" | {support} |")
+    f1 = statistics.fmean(scores)
+    return ["### Intent", f"Точность: {(checked - len(wrong)) / checked:.0%} ({checked - len(wrong)}/{checked}). "
+            f"Macro-F1: {f1:.3f}. Цель ≥0.90: {'достигнута' if f1 >= 0.9 else 'не достигнута'}.", "",
+            "Строка — эталон, столбец — ответ модели. Один голос на пример. При равенстве голосов или без результата — unresolved.", "",
+            "| Эталон | " + " | ".join(columns) + " | n |", "|" + "---|" * (len(columns) + 2),
+            *rows, "", *[f"- {w}" for w in wrong], ""]
 
 
 def _section_bootstrap(med):
@@ -660,11 +766,14 @@ def _section_bootstrap(med):
             f"это верхняя оценка разброса, не точная.", ""]
 
 
-def report_tag(tag, by_id, data, mark):
+def report_tag(tag, by_id, data, mark, pricing=None):
     recs = [r for rs in by_id.values() for r in rs]
     med = item_medians(by_id)
     stability, s, p, mv = _section_stability(by_id, recs)
-    lines = ([f"## Тег `{tag}`", ""] + _section_header(recs) + _section_humans(by_id, data, med, mark)
+    valid_quotes, quotes = quoted_evidence(by_id, data)
+    quote_report = [f"Цитаты из разметки, найденные в исходном ответе: {valid_quotes}/{quotes} ({valid_quotes / quotes:.1%})."
+                    if quotes else "Цитаты для сверки отсутствуют.", ""]
+    lines = ([f"## Тег `{tag}`", ""] + _section_header(recs, pricing) + quote_report + _section_humans(by_id, data, med, mark)
              + stability + _section_pairs(by_id, data, med) + _section_intent(by_id, data) + _section_bootstrap(med))
     summary = {"tag": tag, "models": sorted({r.get("model_served") or r.get("model") for r in recs}),
                "t": sorted({r.get("temperature") for r in recs}), "score": s, "parse": p,
@@ -690,6 +799,7 @@ def cmd_report(args):
     if args.md:
         check_output_path(args.md)
     data = {it["id"]: it for it in load_jsonl(args.data)}
+    pricing = json.loads(Path(args.pricing).read_text(encoding="utf-8")) if args.pricing else None
     subset = args.subset
     if subset == "controls":
         controls = [it for it in data.values() if it.get("control")]
@@ -704,7 +814,7 @@ def cmd_report(args):
     mark = "" if args.labels_verified else UNVERIFIED
     body, meds, summaries = [], {}, []
     for tag, by_id in by_tag.items():
-        part, meds[tag], summary = report_tag(tag, by_id, data, mark)
+        part, meds[tag], summary = report_tag(tag, by_id, data, mark, pricing)
         body += part
         summaries.append(summary)
     lines = ["# Eval судьи Сократа", ""]
@@ -754,6 +864,7 @@ def main():
                      help="для controls включает контрольные ответы и их исходные пары")
     rep.add_argument("--labels-verified", action="store_true",
                      help="human_scores — настоящая разметка (иначе метрики с людьми помечаются как предварительные)")
+    rep.add_argument("--pricing", help="JSON с датой, источником и тарифами в расчёте на миллион токенов")
     rep.set_defaults(func=cmd_report)
     args = p.parse_args()
     try:
