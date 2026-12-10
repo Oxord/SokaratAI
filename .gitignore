@@ -14,5 +14,6 @@ data/sessions/
 data/users.json
 data/.secret
 # eval: в репо только скрипт и baseline-промпт; разметка и прогоны — в .local/eval/
+.local/
 eval/*.jsonl
 eval/report*.md
