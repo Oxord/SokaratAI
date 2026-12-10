@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from pathlib import Path
 from typing import Any
 
 from ..config import SESSIONS_DIR
 from ..state import InterviewState
 from ..utils.errors import format_error
+
+SESSION_FILES_LOCK = threading.RLock()
 
 VOLATILE_FIELDS: tuple[str, ...] = (
     "user_input",
@@ -58,7 +61,8 @@ def save_session_node(state: InterviewState) -> dict[str, Any]:
 
     target = SESSIONS_DIR / f"{session_id}.json"
     try:
-        _atomic_write_json(target, payload)
+        with SESSION_FILES_LOCK:
+            _atomic_write_json(target, payload)
         saved_path = str(target)
     except Exception as exc:  # noqa: BLE001
         errors.append(format_error("save_session_error", exc))

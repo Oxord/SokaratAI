@@ -14,6 +14,7 @@ from typing import Any
 from . import users
 from .config import SESSIONS_DIR
 from .feedback import delete_user_feedback
+from .nodes.save_session import SESSION_FILES_LOCK
 
 log = logging.getLogger(__name__)
 
@@ -33,16 +34,17 @@ def delete_user_data(
     removed = 0
     if directory.is_dir():
         for path in directory.glob("*.json"):
-            try:
-                data = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                continue
-            if isinstance(data, dict) and str(data.get("user_id") or "") == user:
+            with SESSION_FILES_LOCK:
                 try:
-                    path.unlink()
-                    removed += 1
-                except OSError:
-                    log.warning("could not delete session file %s", path.name)
+                    data = json.loads(path.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                if isinstance(data, dict) and str(data.get("user_id") or "") == user:
+                    try:
+                        path.unlink()
+                        removed += 1
+                    except OSError:
+                        log.warning("could not delete session file %s", path.name)
 
     if live_sessions is not None:
         for key in [k for k, v in list(live_sessions.items()) if getattr(v, "user_id", "") == user]:

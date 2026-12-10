@@ -876,9 +876,76 @@
           it.strengths && it.strengths.length ? h('div', {}, h('b', {}, '👍 Сильно'), h('ul', {}, it.strengths.map((x) => h('li', {}, x)))) : null,
           it.weaknesses && it.weaknesses.length ? h('div', {}, h('b', {}, '🛠 Поработать'), h('ul', {}, it.weaknesses.map((x) => h('li', {}, x)))) : null,
           starView(it.star),
-          it.ideal_answer ? h('div', { class: 'ideal' }, h('b', {}, '💡 Эталон\n'), it.ideal_answer) : null)))));
+          it.ideal_answer ? h('div', { class: 'ideal' }, h('b', {}, '💡 Эталон\n'), it.ideal_answer) : null,
+          S.user && it.question && it.score <= 6 ? learningReview(r.session_id, it.number) : null)))));
 
     page(h('div', { class: 'container report stack' }, blocks));
+  }
+
+  function learningReview(sessionId, number) {
+    const root = h('div', { class: 'stack', style: 'margin-top:16px' });
+    const status = h('p', { class: 'muted', role: 'status' });
+    const url = `/api/sessions/${encodeURIComponent(sessionId)}/review/${number}`;
+
+    function action(label, step, readText) {
+      const button = h('button', { type: 'button', class: 'btn btn-secondary' }, label);
+      button.addEventListener('click', async () => {
+        const done = busyButton(button, 'Подожди…');
+        status.textContent = '';
+        try {
+          const progress = step ? await api(`${url}/${step}`, { method: 'POST', json: { text: readText ? readText() : '' } }) : await api(url);
+          render(progress);
+        } catch (error) {
+          status.textContent = error.message;
+        } finally {
+          done();
+        }
+      });
+      return button;
+    }
+
+    function inputStep(label, buttonLabel, step) {
+      const text = h('textarea', { rows: 4, maxlength: 6000, 'aria-label': label, placeholder: label });
+      return h('div', { class: 'stack' }, text, action(buttonLabel, step, () => text.value));
+    }
+
+    function render(progress) {
+      const original = progress.original;
+      const originalResult = original.skipped ? 'пропуск' : `${original.score}/10`;
+      root.replaceChildren(h('h4', {}, 'Практика по вопросу'), h('p', {}, `Исходный результат — ${originalResult}.`), status);
+      if (original.competency) root.append(h('p', { class: 'muted' }, `Тема — ${original.competency}.`));
+      if (!progress.exercise) {
+        root.append(action('Подобрать упражнение', 'exercise'));
+        return;
+      }
+      const task = progress.exercise;
+      root.append(h('h4', {}, task.title), h('p', { style: 'white-space:pre-wrap' }, task.statement),
+        h('ul', {}, task.rubric.map((criterion) => h('li', {}, criterion))));
+      if (!progress.exercise_result) {
+        root.append(inputStep('Решение упражнения', 'Проверить упражнение', 'solution'));
+        return;
+      }
+      const result = progress.exercise_result;
+      root.append(h('p', {}, h('b', {}, 'Упражнение выполнено. '), `${result.score}/10. ${result.summary}`),
+        result.improvement ? h('p', {}, result.improvement) : '',
+        h('details', {}, h('summary', {}, 'Твоё решение'), h('p', { style: 'white-space:pre-wrap' }, result.solution)));
+      if (!progress.followup) {
+        root.append(action('Получить новый вопрос', 'followup'));
+        return;
+      }
+      root.append(h('h4', {}, 'Повторная проверка'), h('p', {}, progress.followup));
+      const checked = progress.followup_result;
+      if (!checked) {
+        root.append(inputStep('Ответ на новый вопрос', 'Отправить ответ', 'answer'));
+        return;
+      }
+      root.append(h('p', {}, h('b', {}, `Ответ на новый вопрос — ${checked.score}/10. `), checked.feedback));
+      const explanation = scoreExplanation(checked.score_explanation);
+      if (explanation) root.append(explanation);
+    }
+
+    root.append(action('Открыть практику по вопросу'), status);
+    return root;
   }
 
   function planView(p) {

@@ -12,7 +12,7 @@ import re
 import tempfile
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
@@ -37,6 +37,7 @@ from sokrat.interview_rules import (
     LEVELS,
 )
 from sokrat.llm import llm_configured
+from sokrat.learning_loop import ReportNotFound, read_review, take_step
 from sokrat.metrics import metrics
 from sokrat.privacy import delete_user_data
 from sokrat.personas import PERSONAS
@@ -519,11 +520,15 @@ def cabinet(user: str = Depends(require_user)) -> dict[str, Any]:
     }
 
 
+def _saved_report_path(session_id: str) -> Path:
+    if not _SESSION_ID_RE.fullmatch(session_id):
+        raise HTTPException(status_code=404, detail="Сессия не найдена.")
+    return SESSIONS_DIR / f"{session_id}.json"
+
+
 @app.get("/api/sessions/{session_id}")
 def saved_session(session_id: str, user: str = Depends(require_user)) -> dict[str, Any]:
-    if not _SESSION_ID_RE.match(session_id):
-        raise HTTPException(status_code=404, detail="Сессия не найдена.")
-    path = SESSIONS_DIR / f"{session_id}.json"
+    path = _saved_report_path(session_id)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -536,6 +541,32 @@ def saved_session(session_id: str, user: str = Depends(require_user)) -> dict[st
     view["can_plan"] = False
     view["saved"] = True
     return view
+
+
+@app.get("/api/sessions/{session_id}/review/{number}")
+def saved_review(session_id: str, number: int, user: str = Depends(require_user)) -> dict[str, Any]:
+    try:
+        return read_review(_saved_report_path(session_id), user, number)
+    except ReportNotFound:
+        raise HTTPException(status_code=404, detail="Вопрос или сессия не найдены.") from None
+
+
+class ReviewBody(BaseModel):
+    text: str = Field(default="", max_length=6000)
+
+
+@app.post("/api/sessions/{session_id}/review/{number}/{action}", dependencies=[Depends(heavy_limit)])
+def update_saved_review(
+    session_id: str,
+    number: int,
+    action: Literal["exercise", "solution", "followup", "answer"],
+    body: ReviewBody,
+    user: str = Depends(require_user),
+) -> dict[str, Any]:
+    try:
+        return take_step(_saved_report_path(session_id), user, number, action, body.text)
+    except ReportNotFound:
+        raise HTTPException(status_code=404, detail="Вопрос или сессия не найдены.") from None
 
 
 # ── обратная связь и удаление данных ────────────────────────────────────────
