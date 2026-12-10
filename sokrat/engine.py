@@ -57,7 +57,7 @@ from .resume_parser import ResumeProfile, extract_resume_text, parse_resume
 from .role_classifier import classify_role
 from .star_analysis import aggregate_star, analyze_star, is_behavioral
 from .study_plan import build_study_plan, collect_focus_areas
-from .summary_builder import compute_summary
+from .summary_builder import LEGACY_SCORING_VERSION, compute_summary, is_skipped
 from .vacancy_parser import VacancyContext, extract_vacancy_context
 
 log = logging.getLogger(__name__)
@@ -360,8 +360,9 @@ class Engine:
         if intent == "skip":
             return self._record(iv, question, answer_text, analysis, 0, "skip")
 
-        score = analysis.score if analysis.score is not None else 1
-        return self._record(iv, question, answer_text, analysis, score, "answer")
+        if analysis.score is None:
+            raise EngineError("Не удалось оценить ответ. Попробуй отправить ещё раз.")
+        return self._record(iv, question, answer_text, analysis, analysis.score, "answer")
 
     def _record(
         self,
@@ -374,7 +375,8 @@ class Engine:
     ) -> dict[str, Any]:
         elapsed = self._elapsed(iv)
         pace = _pace_score(elapsed) if score > 0 else None
-        _, _, label = verdict_for_score(score)
+        skipped = intent != "answer"
+        verdict_key, _, label = verdict_for_score(score, skipped=skipped)
 
         star = None
         if score > 0 and intent == "answer" and analysis is not None and is_behavioral(
@@ -424,8 +426,9 @@ class Engine:
         return {
             "kind": "scored",
             "score": score,
+            "skipped": skipped,
             "verdict": label,
-            "verdict_key": verdict_for_score(score)[0],
+            "verdict_key": verdict_key,
             "feedback": entry["feedback"],
             "strengths": entry["strengths"],
             "weaknesses": entry["weaknesses"],
@@ -499,7 +502,7 @@ class Engine:
             iv.question_started_at = None
             summary = compute_summary(
                 iv.role, iv.level, iv.interview_type,
-                iv.questions[: len(iv.scores)], iv.answers, iv.scores, iv.required_skills,
+                iv.questions, iv.answers, iv.scores, iv.required_skills,
             )
             weak_topics = _extract_weak_topics(
                 iv.scores, iv.questions, summary.get("skills_coverage") or []
@@ -737,18 +740,21 @@ def build_report_view(data: dict[str, Any]) -> dict[str, Any]:
     items = []
     for i, sc in enumerate(scores):
         question = questions[i] if i < len(questions) else {}
+        score = sc.get("score") or 0
+        skipped = is_skipped(sc)
         items.append(
             {
                 "number": i + 1,
                 "question": str(question.get("question", ""))[:_REPORT_QUESTION_CHARS],
                 "answer": answers[i] if i < len(answers) else "",
-                "score": sc.get("score", 0),
+                "score": score,
+                "skipped": skipped,
                 "verdict": sc.get("verdict", ""),
-                "verdict_key": verdict_for_score(int(sc.get("score", 0)))[0],
+                "verdict_key": verdict_for_score(int(score), skipped=skipped)[0],
                 "feedback": sc.get("feedback", ""),
                 "strengths": sc.get("strengths", []),
                 "weaknesses": sc.get("weaknesses", []),
-                "ideal_answer": sc.get("ideal_answer") if sc.get("score", 0) < 6 else None,
+                "ideal_answer": sc.get("ideal_answer") if score < 6 else None,
                 "star": sc.get("star"),
                 "elapsed_seconds": sc.get("elapsed_seconds"),
                 "category": sc.get("category"),
@@ -766,6 +772,10 @@ def build_report_view(data: dict[str, Any]) -> dict[str, Any]:
         "stress": bool(data.get("stress") or data.get("stress_mode")),
         "required_skills": data.get("required_skills", []),
         "percentage": summary.get("percentage", 0),
+        "scoring_version": summary.get("scoring_version", LEGACY_SCORING_VERSION),
+        "answer_percentage": summary.get("answer_percentage"),
+        "completed_count": summary.get("completed_count"),
+        "planned_count": summary.get("planned_count"),
         "verdict": summary.get("verdict", ""),
         "avg_score": summary.get("avg_score", 0),
         "total_score": summary.get("total_score", 0),
@@ -799,12 +809,23 @@ def report_markdown(view: dict[str, Any]) -> str:
         "",
         f"**Роль:** {view['role']} · **Уровень:** {view['level']} · **Тип:** {view['type_label']}",
         "",
-        f"## {view['verdict']} — {view['percentage']}%",
-        f"_{view['total_score']}/{view['max_possible']} баллов_",
     ]
+    if view["completed_count"] == 0:
+        lines += ["## Недостаточно данных"]
+    else:
+        lines += [f"## {view['verdict']} — {view['percentage']}%", f"_{view['total_score']}/{view['max_possible']} баллов_"]
+    if view["completed_count"] is not None:
+        lines += [f"Выполнено вопросов: {view['completed_count']}/{view['planned_count']}"]
+        lines += [f"Ответы даны на {view['counted']} из {view['completed_count']} завершённых вопросов."]
+        if view["answer_percentage"] is not None:
+            lines += [f"Качество данных ответов: {view['answer_percentage']:g}%."]
+    else:
+        lines += ["Результат по прежней методике оценивания."]
     readiness = view.get("readiness")
     if readiness:
-        lines += ["", f"### Индекс готовности к вакансии: {readiness['index']}/100 — {readiness['label']}"]
+        index = readiness["index"]
+        label = readiness["label"] if index is None else f"{index}/100 — {readiness['label']}"
+        lines += ["", f"### Индекс готовности к вакансии: {label}"]
         for c in readiness.get("components", []):
             lines.append(f"- {c['name']}: {c['value']:g}% (вес {c['weight_pct']}%)")
     if view["has_dimensions"]:
@@ -812,11 +833,18 @@ def report_markdown(view: dict[str, Any]) -> str:
         lines += [f"- {d['label']}: {d['value']}" for d in view["dimensions"]]
     if view["skills_coverage"]:
         lines += ["", "### Покрытие навыков"]
+        statuses = {
+            "demonstrated": "есть признаки знания",
+            "not_demonstrated": "знание не продемонстрировано",
+            "not_tested": "не проверен",
+        }
         for e in view["skills_coverage"]:
+            status = statuses.get(e.get("status"))
             if e.get("questions_count"):
-                lines.append(f"- {e['skill']}: {e['avg_score']}/10 (вопросов: {e['questions_count']})")
+                rating = f"{e['avg_score']}/10 (вопросов: {e['questions_count']})"
+                lines.append(f"- {e['skill']}: {rating}" + (f" · {status}" if status else ""))
             else:
-                lines.append(f"- {e['skill']}: не раскрыт")
+                lines.append(f"- {e['skill']}: {status or 'не раскрыт'}")
     gap = view.get("gap_analysis")
     if gap:
         lines += ["", "### Резюме ↔ вакансия", f"Совпадение: {gap.get('coverage_pct', 0)}%"]
@@ -826,7 +854,7 @@ def report_markdown(view: dict[str, Any]) -> str:
             lines.append(f"- Без примеров опыта: {', '.join(gap['weak_evidence'])}")
     lines += ["", "### По вопросам"]
     for it in view["items"]:
-        mark = "пропущено" if it["score"] == 0 else f"{it['score']}/10"
+        mark = "пропущено" if it["skipped"] else f"{it['score']}/10"
         lines += ["", f"**{it['number']}. {it['question']}** — {mark}"]
         if it["feedback"]:
             lines.append(it["feedback"])

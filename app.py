@@ -1496,7 +1496,7 @@ async def _handle_answer(answer_text: str):
                 raise RuntimeError("analyze_answer node returned no analysis")
             analysis = AnswerEvaluation.model_validate(last_analysis)
             if analysis.score is not None:
-                _, emoji, label = verdict_for_score(analysis.score)
+                _, emoji, label = verdict_for_score(analysis.score, skipped=analysis.intent != "answer")
                 step.output = f"{emoji} {label} · {analysis.score}/10 · intent={analysis.intent}"
             else:
                 step.output = f"intent={analysis.intent} (без оценки)"
@@ -1532,8 +1532,11 @@ async def _handle_answer(answer_text: str):
         return
 
     # intent == "answer"
-    score = analysis.score if analysis.score is not None else 1
-    await _record_and_advance(question, answer_text, analysis, score_override=score)
+    if analysis.score is None:
+        await cl.Message(content="Не удалось оценить ответ. Попробуй отправить ещё раз.").send()
+        _resume_question_timer()
+        return
+    await _record_and_advance(question, answer_text, analysis, score_override=analysis.score)
 
 
 async def _handle_clarification(analysis: AnswerEvaluation, clarifications_used: int):
@@ -1563,7 +1566,8 @@ async def _record_and_advance(
     scores: list = cl.user_session.get("scores")
     question_num = cl.user_session.get("question_num")
 
-    _, emoji, label = verdict_for_score(score_override)
+    skipped = analysis.intent in ("skip", "dont_know")
+    _, emoji, label = verdict_for_score(score_override, skipped=skipped)
 
     # Финализируем таймер: время уже накоплено в started_at; задача отменена
     # ещё на входе в _handle_answer. Удалим сообщение-счётчик из чата.
@@ -1628,7 +1632,7 @@ async def _record_and_advance(
     if pace is not None:
         time_line += f" · темп {pace}/10"
 
-    if score_override == 0:
+    if skipped:
         header = f"{emoji} **{label}**"
     else:
         header = f"{emoji} **{label}** · {score_override}/10"
@@ -1828,23 +1832,21 @@ async def _finish_interview():
     hero_emoji = {"Strong": "🎉", "Competent": "💪", "Needs Work": "🔧"}.get(
         summary["verdict"], "✨"
     )
-    if summary["counted_count"] == 0:
+    completed = summary["completed_count"]
+    if completed == 0:
         hero_block = (
-            "## 🔧 Все вопросы пропущены\n\n"
-            "Попробуй пройти ещё раз — отвечай хоть как-нибудь, даже короткие ответы помогут оценить уровень."
+            "## Недостаточно данных\n\nЗаверши хотя бы один вопрос, чтобы получить итог интервью."
         )
     else:
-        skipped_note = (
-            f" _(учтено {summary['counted_count']} из {len(scores)}, "
-            f"пропущено: {summary['skipped_count']})_"
-            if summary["skipped_count"] > 0
-            else ""
-        )
         hero_block = (
             f"## {hero_emoji} {summary['verdict']} — {summary['percentage']}%\n\n"
             f"**Роль:** {role} · **Уровень:** {_level_display(level)} · **Тип:** {type_label}{skills_header_text}\n\n"
-            f"_{summary['total_score']}/{summary['max_possible']} баллов_{skipped_note}"
+            f"_{summary['total_score']}/{summary['max_possible']} баллов_\n\n"
+            f"Выполнено вопросов: {completed}/{summary['planned_count']}. "
+            f"Дано ответов: {summary['counted_count']}/{completed}."
         )
+        if summary["answer_percentage"] is not None:
+            hero_block += f" Качество данных ответов: {summary['answer_percentage']:g}%."
     readiness = summary.get("readiness")
     if readiness and summary["counted_count"] > 0:
         component_lines = "\n".join(

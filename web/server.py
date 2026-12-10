@@ -49,6 +49,7 @@ from sokrat.ratelimit import (
     limiter,
 )
 from sokrat.stt import SaluteSpeechError, get_stt_client, tts_enabled
+from sokrat.summary_builder import LEGACY_SCORING_VERSION
 from sokrat.users import register, validate_credentials, verify
 from web.auth import COOKIE_NAME, SESSION_DAYS, LoginThrottle, make_token, read_token
 
@@ -458,12 +459,18 @@ def cabinet(user: str = Depends(require_user)) -> dict[str, Any]:
     records = [r for r in load_sessions() if r["user_id"] == user]
     records.sort(key=lambda r: r["ts"])
 
-    by_role: dict[str, list[dict[str, Any]]] = {}
+    progress: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+    roles: dict[str, None] = {}
     companies: dict[str, dict[str, Any]] = {}
     for r in records:
-        by_role.setdefault(r["role"] or "—", []).append(
-            {"ts": r["ts"], "percentage": r["percentage"], "session_id": r["session_id"]}
-        )
+        role = r["role"] or "—"
+        roles[role] = None
+        version = r["scoring_version"]
+        if version != LEGACY_SCORING_VERSION and r["level"]:
+            key = (role, r["level"], version)
+            progress.setdefault(key, []).append(
+                {"ts": r["ts"], "percentage": r["percentage"], "session_id": r["session_id"]}
+            )
         if r["company"] and r["readiness"] is not None:
             companies[r["company"].lower()] = {
                 "company": r["company"],
@@ -472,9 +479,15 @@ def cabinet(user: str = Depends(require_user)) -> dict[str, Any]:
                 "ts": r["ts"],
             }
 
-    pcts = [r["percentage"] for r in records]
+    current_version = next(
+        (r["scoring_version"] for r in reversed(records) if r["scoring_version"] != LEGACY_SCORING_VERSION),
+        LEGACY_SCORING_VERSION,
+    )
+    pcts = [r["percentage"] for r in records if r["scoring_version"] == current_version]
+    series = list(progress.values())
+    trend = series[0] if len(series) == 1 else []
     weak: list[dict[str, str]] = []
-    for role in list(by_role)[:5]:
+    for role in list(roles)[:5]:
         for topic in recent_weak_topics(role, user, limit=3):
             weak.append({"role": role, "topic": topic})
 
@@ -484,7 +497,8 @@ def cabinet(user: str = Depends(require_user)) -> dict[str, Any]:
             "sessions": len(records),
             "average": round(sum(pcts) / len(pcts), 1) if pcts else 0.0,
             "best": max(pcts) if pcts else 0.0,
-            "trend": round(pcts[-1] - pcts[0], 1) if len(pcts) > 1 else None,
+            "scoring_version": current_version,
+            "trend": round(trend[-1]["percentage"] - trend[0]["percentage"], 1) if len(trend) > 1 else None,
         },
         "sessions": [
             {
@@ -494,11 +508,12 @@ def cabinet(user: str = Depends(require_user)) -> dict[str, Any]:
                 "level": r["level"],
                 "company": r["company"],
                 "percentage": r["percentage"],
+                "scoring_version": r["scoring_version"],
                 "readiness": r["readiness"],
             }
             for r in reversed(records)
         ][:50],
-        "progress": by_role,
+        "progress": {f"{role} · {level} ({version})": points for (role, level, version), points in progress.items()},
         "companies": sorted(companies.values(), key=lambda c: c["readiness"], reverse=True)[:6],
         "weak_topics": weak[:8],
     }

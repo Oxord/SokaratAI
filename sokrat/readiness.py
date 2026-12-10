@@ -28,27 +28,27 @@ def compute_readiness(summary: dict[str, Any], gaps: GapAnalysis | None = None) 
 
     Компоненты:
     - performance: общий процент баллов за интервью;
-    - skills: средняя оценка по требуемым навыкам (нераскрытый навык = 0);
+    - skills: средняя оценка по проверенным требуемым навыкам;
     - resume: доля требований вакансии, подтверждённых резюме.
     """
     if not summary or summary.get("counted_count", 0) == 0:
-        return {"index": 0, "label": label_for_index(0), "components": []}
+        return {"index": None, "label": "Недостаточно данных", "components": []}
 
     components: list[dict[str, Any]] = [
         {
             "key": "performance",
-            "name": "Качество ответов на интервью",
+            "name": "Итог по завершённым вопросам",
             "value": float(summary.get("percentage") or 0.0),
             "weight": _W_PERFORMANCE,
         }
     ]
 
-    coverage = summary.get("skills_coverage") or []
-    if coverage:
-        per_skill = [
-            (float(e.get("avg_score") or 0.0) * 10.0) if e.get("questions_count") else 0.0
-            for e in coverage
-        ]
+    per_skill = [
+        float(entry.get("avg_score") or 0.0) * 10.0
+        for entry in summary.get("skills_coverage") or []
+        if entry.get("questions_count")
+    ]
+    if per_skill:
         components.append(
             {
                 "key": "skills",

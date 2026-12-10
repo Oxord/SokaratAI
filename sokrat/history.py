@@ -13,6 +13,7 @@ from typing import Any
 
 from .analyzer import DIMENSION_LABELS
 from .config import SESSIONS_DIR
+from .summary_builder import LEGACY_SCORING_VERSION
 
 log = logging.getLogger(__name__)
 
@@ -28,7 +29,7 @@ def _normalize(data: dict[str, Any]) -> dict[str, Any] | None:
     summary = data.get("summary")
     if not isinstance(summary, dict) or summary.get("percentage") is None:
         return None
-    counted = summary.get("counted_count")
+    counted = summary.get("completed_count", summary.get("counted_count"))
     if counted == 0:
         return None
     readiness = summary.get("readiness") or {}
@@ -41,6 +42,7 @@ def _normalize(data: dict[str, Any]) -> dict[str, Any] | None:
         "level": str(data.get("level") or ""),
         "company": str(job.get("company") or ""),
         "percentage": float(summary.get("percentage") or 0.0),
+        "scoring_version": summary.get("scoring_version", LEGACY_SCORING_VERSION),
         "dimensions": summary.get("dimensions") or {},
         "readiness": readiness.get("index"),
     }
@@ -77,10 +79,16 @@ def build_dynamics(
 
     `current` — summary текущей сессии. Возвращает None, если прошлых сессий нет.
     """
+    version = current.get("scoring_version")
+    level = str(current.get("level") or "").strip().casefold()
+    if not version or version == LEGACY_SCORING_VERSION or not level or not current.get("completed_count"):
+        return None
     previous = [
         r
         for r in load_sessions(sessions_dir)
         if r["role"].strip().lower() == role.strip().lower()
+        and r["level"].strip().casefold() == level
+        and r["scoring_version"] == version
         and r["session_id"] != session_id
         and r["user_id"] == user_id
     ][-_RECENT_LIMIT:]

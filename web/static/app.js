@@ -509,7 +509,7 @@
 
   function feedbackCard(res) {
     const head = h('div', { class: 'fb-head' },
-      res.score > 0 ? h('span', { class: 'score-pill' }, `${res.score}/10`) : null,
+      res.skipped ? null : h('span', { class: 'score-pill' }, `${res.score}/10`),
       h('b', {}, res.verdict),
       res.elapsed_seconds ? h('span', { class: 'muted' }, `⏱ ${fmtDuration(res.elapsed_seconds)}`) : null);
     return h('div', { class: `fb ${res.verdict_key}` }, head,
@@ -730,16 +730,20 @@
       toast(e.message, true); location.hash = S.user ? '#/cabinet' : '#/'; return;
     }
 
-    const cls = pctClass(r.percentage);
-    const verdictText = { Strong: 'Сильный результат', Competent: 'Уверенная база', 'Needs Work': 'Есть над чем поработать' }[r.verdict] || r.verdict;
+    const verdictText = { Strong: 'Сильный результат', Competent: 'Уверенная база', 'Needs Work': 'Есть над чем поработать',
+      'Insufficient Data': 'Недостаточно данных' }[r.verdict] || r.verdict;
     const readiness = r.readiness;
+    const legacy = r.completed_count == null;
 
     const hero = h('div', { class: 'hero-score' },
-      ring(r.percentage),
+      r.completed_count === 0 ? null : ring(r.percentage),
       h('div', {},
         h('h2', { style: 'margin-bottom:4px' }, verdictText),
         h('p', { class: 'muted', style: 'margin:0 0 8px' }, `${r.role} · ${r.level} · ${r.type_label}${r.company ? ' · ' + r.company : ''}`),
-        h('div', {}, h('span', { class: 'tag' }, `${r.total_score}/${r.max_possible} баллов`),
+        legacy ? h('p', { class: 'muted' }, 'Оценка по прежней методике')
+          : h('p', { class: 'muted' }, `Выполнено вопросов: ${r.completed_count}/${r.planned_count}. Дано ответов: ${r.counted}/${r.completed_count}.`,
+            r.answer_percentage == null ? null : ` Качество данных ответов: ${r.answer_percentage}%.`),
+        h('div', {}, r.completed_count === 0 ? null : h('span', { class: 'tag' }, `${r.total_score}/${r.max_possible} баллов`),
           r.skipped ? h('span', { class: 'tag warn' }, `пропущено: ${r.skipped}`) : null,
           r.total_time_seconds ? h('span', { class: 'tag' }, `⏱ ${fmtDuration(r.total_time_seconds)}`) : null,
           r.stress ? h('span', { class: 'tag bad' }, '🔥 стресс-режим') : null)));
@@ -748,7 +752,8 @@
 
     if (readiness) {
       blocks.push(h('div', { class: 'panel' },
-        h('h3', {}, `🎯 Индекс готовности к вакансии: ${readiness.index}/100 — ${readiness.label}`),
+        h('h3', {}, readiness.index == null ? `Индекс готовности к вакансии: ${readiness.label}`
+          : `Индекс готовности к вакансии: ${readiness.index}/100 — ${readiness.label}`),
         readiness.components.map((c) => h('div', { class: 'dim-row' },
           h('span', {}, c.name, h('span', { class: 'muted' }, `  вес ${c.weight_pct}%`)),
           h('div', { class: 'meter ' + pctClass(c.value) }, h('i', { style: `width:${c.value}%` })),
@@ -762,11 +767,12 @@
           h('div', { class: 'meter ' + pctClass(d.value * 10) }, h('i', { style: `width:${d.value * 10}%` })), h('span', {}, d.value)))));
     }
     if (r.skills_coverage && r.skills_coverage.length) {
+      const skillStatus = { demonstrated: 'Есть признаки знания', not_demonstrated: 'Знание не продемонстрировано', not_tested: 'Не проверен' };
       row2.push(h('div', { class: 'panel' }, h('h3', {}, '🎯 Покрытие навыков'),
         r.skills_coverage.map((e) => e.questions_count
-          ? h('div', { class: 'dim-row' }, h('span', {}, e.skill),
+          ? h('div', { class: 'dim-row' }, h('span', {}, e.skill, e.status ? h('small', { class: 'muted' }, ` · ${skillStatus[e.status]}`) : null),
             h('div', { class: 'meter ' + pctClass(e.avg_score * 10) }, h('i', { style: `width:${e.avg_score * 10}%` })), h('span', {}, e.avg_score))
-          : h('div', { class: 'dim-row' }, h('span', {}, e.skill), h('span', { class: 'muted' }, 'не раскрыт ⚠️'), h('span', {}, '—')))));
+          : h('div', { class: 'dim-row' }, h('span', {}, e.skill), h('span', { class: 'muted' }, skillStatus[e.status] || 'не раскрыт'), h('span', {}, '—')))));
     }
     if (row2.length) blocks.push(h('div', { class: row2.length > 1 ? 'grid-2' : '' }, row2));
 
@@ -845,7 +851,7 @@
     blocks.push(h('div', {}, h('h3', {}, '📋 По вопросам'),
       r.items.map((it) => h('details', { class: 'acc' },
         h('summary', {},
-          h('span', { class: 'score-pill' }, it.score === 0 ? '—' : `${it.score}/10`),
+          h('span', { class: 'score-pill' }, it.skipped ? 'Пропуск' : `${it.score}/10`),
           h('span', {}, `${it.number}. ${it.question}`)),
         h('div', { class: 'body' },
           it.answer ? h('p', {}, h('b', {}, 'Твой ответ: '), it.answer) : null,
@@ -915,7 +921,8 @@
         h('tbody', {}, c.sessions.map((x) => h('tr', { class: 'click', tabindex: 0, onclick: () => { location.hash = `#/saved/${x.session_id}`; },
           onkeydown: (e) => { if (e.key === 'Enter') location.hash = `#/saved/${x.session_id}`; } },
         h('td', {}, fmtDate(x.ts)), h('td', {}, `${x.role}${x.level ? ' · ' + x.level : ''}`), h('td', {}, x.company || '—'),
-        h('td', {}, h('b', {}, `${Math.round(x.percentage)}%`)), h('td', {}, x.readiness === null || x.readiness === undefined ? '—' : `${x.readiness}/100`)))))
+        h('td', {}, h('b', {}, `${Math.round(x.percentage)}%`), x.scoring_version === 'legacy' ? h('small', { class: 'muted' }, ' · прежняя методика') : null),
+        h('td', {}, x.readiness === null || x.readiness === undefined ? '—' : `${x.readiness}/100`)))))
       : h('p', { class: 'muted' }, 'Пока нет завершённых интервью. Самое время начать!');
 
     page(h('div', { class: 'container report stack' },

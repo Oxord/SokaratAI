@@ -377,9 +377,9 @@ TYPE_LABEL = {"technical": "Техническое", "hr": "HR / Поведен�
 
 TYPE_EMOJI = {"technical": "🛠️", "hr": "🤝", "mixed": "🎯"}
 
-def verdict_for_score(score: int) -> tuple[str, str, str]:
+def verdict_for_score(score: int, *, skipped: bool | None = None) -> tuple[str, str, str]:
     """Returns (verdict_key, emoji, label) based on numeric score."""
-    if score == 0:
+    if skipped or (skipped is None and score == 0):
         return "skipped", "⏭️", "Пропущено"
     if score >= 8:
         return "excellent", "✅", "Отлично"

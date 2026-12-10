@@ -66,6 +66,8 @@ def coerce_evaluation(value) -> AnswerEvaluation:
 
     if result.intent not in ALLOWED_INTENTS:
         result.intent = "answer"
+    if result.intent == "answer" and result.score is None:
+        raise ValueError("Missing score for an evaluated answer")
     if result.category not in ALLOWED_CATEGORIES:
         result.category = "other"
     return result

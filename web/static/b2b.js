@@ -141,7 +141,8 @@
 
     const cards = h('div', { class: 'grid-3' },
       statCard('Сессий', data.sessions, data.unique_users ? `${data.unique_users} уникальных пользователей` : null),
-      statCard('Средний результат', `${data.avg_percentage}%`, `медиана ${data.median_percentage}%`),
+      statCard('Средний результат', `${data.avg_percentage}%`,
+        `медиана ${data.median_percentage}% · ${data.scoring_version === 'legacy' ? 'прежняя методика' : 'по завершённым вопросам'}`),
       statCard('Индекс готовности', data.avg_readiness != null ? `${data.avg_readiness}/100` : '—',
         data.avg_star_pct != null ? `STAR-полнота: ${data.avg_star_pct}%` : null));
 

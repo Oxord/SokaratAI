@@ -16,6 +16,7 @@ from typing import Any
 
 from .analyzer import DIMENSION_LABELS
 from .config import DATA_DIR, SESSIONS_DIR
+from .summary_builder import LEGACY_SCORING_VERSION, SCORING_VERSION
 
 _BUCKETS = ((0, 40, "до 40%"), (40, 65, "40–64%"), (65, 80, "65–79%"), (80, 101, "80% и выше"))
 
@@ -27,7 +28,7 @@ def _iter_sessions(sessions_dir: Path):
         except (OSError, ValueError):
             continue
         if isinstance(data, dict) and isinstance(data.get("summary"), dict):
-            if data["summary"].get("counted_count") == 0:
+            if data["summary"].get("completed_count", data["summary"].get("counted_count")) == 0:
                 continue
             if data["summary"].get("percentage") is None:
                 continue
@@ -40,6 +41,9 @@ def aggregate(sessions_dir: Path | None = None, role: str | None = None) -> dict
         wanted = role.strip().lower()
         sessions = [s for s in sessions if str(s.get("role", "")).strip().lower() == wanted]
 
+    versions = Counter(s["summary"].get("scoring_version", LEGACY_SCORING_VERSION) for s in sessions)
+    version = SCORING_VERSION if SCORING_VERSION in versions else (next(iter(versions), LEGACY_SCORING_VERSION))
+    sessions = [s for s in sessions if s["summary"].get("scoring_version", LEGACY_SCORING_VERSION) == version]
     pcts = [float(s["summary"]["percentage"]) for s in sessions]
     dims: dict[str, list[float]] = {k: [] for k in DIMENSION_LABELS}
     weak_skills: Counter[str] = Counter()
@@ -62,9 +66,9 @@ def aggregate(sessions_dir: Path | None = None, role: str | None = None) -> dict
             skill = str(entry.get("skill") or "").strip()
             if not skill:
                 continue
-            if not entry.get("questions_count"):
+            if not entry.get("questions_count") and entry.get("status") != "demonstrated":
                 unseen_skills[skill] += 1
-            elif (entry.get("avg_score") or 0) < 6:
+            elif entry.get("questions_count") and (entry.get("avg_score") or 0) < 6:
                 weak_skills[skill] += 1
         star = summary.get("star")
         if isinstance(star, dict) and star.get("avg_completeness_pct") is not None:
@@ -78,6 +82,8 @@ def aggregate(sessions_dir: Path | None = None, role: str | None = None) -> dict
     }
     return {
         "sessions": len(sessions),
+        "scoring_version": version,
+        "sessions_by_scoring_version": dict(versions),
         "unique_users": len(users),
         "avg_percentage": round(statistics.mean(pcts), 1) if pcts else 0.0,
         "median_percentage": round(statistics.median(pcts), 1) if pcts else 0.0,
@@ -102,6 +108,8 @@ def render_markdown(data: dict[str, Any], role: str | None = None) -> str:
         f"- Сессий: **{data['sessions']}**"
         + (f" · уникальных пользователей: **{data['unique_users']}**" if data["unique_users"] else ""),
         f"- Средний результат: **{data['avg_percentage']}%** (медиана {data['median_percentage']}%)",
+        f"- Методика оценивания: `{data['scoring_version']}`. Сессии по методикам: "
+        + ", ".join(f"{method} — {count}" for method, count in data["sessions_by_scoring_version"].items()),
     ]
     if data["avg_readiness"] is not None:
         lines.append(f"- Средний индекс готовности к вакансии: **{data['avg_readiness']}/100**")
